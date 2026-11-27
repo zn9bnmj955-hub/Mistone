@@ -139,24 +139,30 @@ export async function POST(request: NextRequest, { params }: Ctx) {
   if (!sameOrigin(request) || parsed.honeypot) {
     return page(loaded, { values: parsed.values, notice: m.window.robot, signedIn }, 400);
   }
-  const ip = clientIp(request);
-  const [okIp, okTournament] = await Promise.all([rateLimit(`reg:ip:${ip}`, 10, 600), rateLimit(`reg:t:${code}`, 300, 3600)]);
-  if (!okIp || !okTournament) return page(loaded, { values: parsed.values, notice: m.window.limited, signedIn }, 429);
-  if (!(await verifyTurnstile(parsed.turnstileToken, clientAddress(request)))) {
-    return page(loaded, { values: parsed.values, notice: m.window.robot, signedIn }, 400);
-  }
-
   const extra: RegistrationIssue[] = [];
   if (!shape.categories && loaded.meta.category !== "all" && !parsed.certified) extra.push({ path: "certify", code: "rules" });
   if (hasTeammates(shape) && !parsed.teammatesInformed) extra.push({ path: "teammates", code: "rules" });
-
-  const deviceToken = request.cookies.get(regCookie(code))?.value || randomBytes(32).toString("base64url");
   const input = { ...parsed.input, selfIsFirstPlayer: signedIn && parsed.input.selfIsFirstPlayer };
   if (extra.length) {
     // Report every problem at once: run the other checks too.
     return page(loaded, { values: parsed.values, issues: [...validateRegistration(input, shape, loaded.sport), ...extra], signedIn }, 422);
   }
 
+  // Order matters (audit, finding 33): the per-device limit is counted first, even for a send without
+  // a valid token, so that one device cannot make us call Turnstile without end; the per-tournament
+  // limit is counted only once Turnstile has passed, otherwise anyone could fill it with junk sends
+  // and block the real registrations of a competitor's tournament.
+  if (!(await rateLimit(`reg:ip:${clientIp(request)}`, 10, 600))) {
+    return page(loaded, { values: parsed.values, notice: m.window.limited, signedIn }, 429);
+  }
+  if (!(await verifyTurnstile(parsed.turnstileToken, clientAddress(request)))) {
+    return page(loaded, { values: parsed.values, notice: m.window.robot, signedIn }, 400);
+  }
+  if (!(await rateLimit(`reg:t:${code}`, 300, 3600))) {
+    return page(loaded, { values: parsed.values, notice: m.window.limited, signedIn }, 429);
+  }
+
+  const deviceToken = request.cookies.get(regCookie(code))?.value || randomBytes(32).toString("base64url");
   const result = await registerOnline(code, input, { userId: prefill.userId, deviceToken });
   if (!result.ok) {
     if (result.error === "invalid") return page(loaded, { values: parsed.values, issues: result.issues, signedIn }, 422);
