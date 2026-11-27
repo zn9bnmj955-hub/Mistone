@@ -1,0 +1,311 @@
+diff --git a/apps/web/src/app/(auth)/layout.tsx b/apps/web/src/app/(auth)/layout.tsx
+index db22144..1c98516 100644
+--- a/apps/web/src/app/(auth)/layout.tsx
++++ b/apps/web/src/app/(auth)/layout.tsx
+@@ -1,19 +1,43 @@
+ import Link from "next/link";
+ import { LogoMark, Wordmark } from "@orgasport/ui";
++import styles from "@/components/vitrine/landingStyles";
++import { BALL_STILL, StaticFloor } from "@/components/vitrine/StaticFloor";
++import "@/components/vitrine/authStage.css";
+ 
+-/** Focused layout without navigation, for sign-in and onboarding. */
++/**
++ * Focused layout without navigation, for sign-in and onboarding. The night stage of the landing
++ * follows the visitor here as plain server HTML and CSS (no 3D, no script): a thin band behind the
++ * logo on phones, the right half of the screen on computers, with the still of the ball. The form
++ * keeps the page's own theme, on the left.
++ */
+ export default function AuthLayout({ children }: { children: React.ReactNode }) {
+   return (
+-    <div className="mx-auto grid min-h-dvh max-w-lg grid-rows-[auto_1fr] px-4">
+-      <header className="flex items-center justify-between py-4">
+-        <Link href="/" className="flex items-center gap-2 text-ink">
+-          <LogoMark size={26} />
+-          <Wordmark className="text-xl" />
+-        </Link>
+-      </header>
+-      <main id="contenu" className="pb-10">
+-        {children}
+-      </main>
++    <div className="ld-auth">
++      <div className="ld-authStage" data-scheme="stage" aria-hidden="true">
++        <div className={styles.backdrop}>
++          <div className={styles.stars} />
++          <div className={styles.horizon} />
++          <div className={styles.floor}>
++            <StaticFloor />
++          </div>
++        </div>
++        <div className="ld-authBall">
++          {/* eslint-disable-next-line @next/next/no-img-element -- the landing's still, already in the browser cache */}
++          <img src={BALL_STILL} alt="" width={560} height={560} decoding="async" loading="lazy" />
++        </div>
++      </div>
++      <div className="ld-authShore" aria-hidden="true" />
++      <div className="ld-authMain mx-auto grid w-full max-w-lg grid-rows-[auto_1fr] px-4">
++        <header className="flex items-center justify-between py-4">
++          <Link href="/" className="ld-authLogo flex items-center gap-2">
++            <LogoMark size={26} />
++            <Wordmark className="text-xl" />
++          </Link>
++        </header>
++        <main id="contenu" className="pb-10">
++          {children}
++        </main>
++      </div>
+     </div>
+   );
+ }
+diff --git a/apps/web/src/components/vitrine/ClubBand.tsx b/apps/web/src/components/vitrine/ClubBand.tsx
+index 33a9e91..8c2ed39 100644
+--- a/apps/web/src/components/vitrine/ClubBand.tsx
++++ b/apps/web/src/components/vitrine/ClubBand.tsx
+@@ -2,7 +2,7 @@ import type { CSSProperties } from "react";
+ import { Icon } from "@orgasport/ui";
+ import { cn } from "@/components/ui/cn";
+ import { ButtonLink } from "@/components/ui/Button";
+-import { StaticFloor } from "./SportHero";
++import { StaticFloor } from "./StaticFloor";
+ import styles from "./landingStyles";
+ 
+ /** Rank of an element among those that appear together on scroll (landing.css, `.ld-reveal`). */
+diff --git a/apps/web/src/components/vitrine/SportHero.tsx b/apps/web/src/components/vitrine/SportHero.tsx
+index 37239c3..59c2dfd 100644
+--- a/apps/web/src/components/vitrine/SportHero.tsx
++++ b/apps/web/src/components/vitrine/SportHero.tsx
+@@ -6,6 +6,7 @@ import type { StageSport } from "./ballGeometry";
+ import { REDUCED_MOTION_QUERY, canRun3D, readDeviceHints, whenIdle } from "./loadPolicy";
+ import type { HeroHandle } from "./heroScene3d";
+ import styles from "./landingStyles";
++import { BALL_STILL, StaticFloor } from "./StaticFloor";
+ 
+ /**
+  * Full-bleed landing hero on a black night stage. The server HTML already
+@@ -164,29 +165,8 @@ export function SportHero({ sports, className, children }: { sports: StageSport[
+   );
+ }
+ 
+-/**
+- * Static neon floor (server HTML): the lanes of the 3D floor seen from the same drone height,
+- * projected once at module load (vanishing point at the top centre = the horizon line).
+- */
+-const FLOOR_PATH = (() => {
+-  const f = 520, camHeight = 6.4, far = 220, near = (f * camHeight) / 600;
+-  const px = (x: number, z: number) => `${(500 + (f * x) / z).toFixed(1)} ${((f * camHeight) / z).toFixed(1)}`;
+-  const parts: string[] = [];
+-  for (let x = -96; x <= 96; x += 4) parts.push(`M${px(x, near)}L${px(x, far)}`);
+-  for (let z = 8.5; z < far; z += 15) parts.push(`M-2000 ${((f * camHeight) / z).toFixed(1)}H3000`);
+-  return parts.join("");
+-})();
+-
+-export function StaticFloor() {
+-  return (
+-    <svg viewBox="0 0 1000 600" preserveAspectRatio="xMidYMin slice" focusable="false">
+-      <path d={FLOOR_PATH} fill="none" stroke="currentColor" strokeWidth="1.4" strokeOpacity="0.7" vectorEffect="non-scaling-stroke" />
+-    </svg>
+-  );
+-}
+-
+ /** The pre-rendered still of the ball (scripts/render-hero-balls.mjs). */
+-const STILL = "/vitrine/ball.webp";
++const STILL = BALL_STILL;
+ 
+ /** The ball's place in the layout: the pre-rendered still, then the 3D ball drawn in the same square. */
+ export function BallSpot({ description, className }: { description: string; className?: string }) {
+diff --git a/apps/web/src/components/vitrine/StaticFloor.tsx b/apps/web/src/components/vitrine/StaticFloor.tsx
+new file mode 100644
+index 0000000..8ce7779
+--- /dev/null
++++ b/apps/web/src/components/vitrine/StaticFloor.tsx
+@@ -0,0 +1,23 @@
++/**
++ * Static neon floor (server HTML, no client script): the lanes of the 3D floor seen from the same
++ * drone height, projected once at module load (vanishing point at the top centre = the horizon line).
++ */
++const FLOOR_PATH = (() => {
++  const f = 520, camHeight = 6.4, far = 220, near = (f * camHeight) / 600;
++  const px = (x: number, z: number) => `${(500 + (f * x) / z).toFixed(1)} ${((f * camHeight) / z).toFixed(1)}`;
++  const parts: string[] = [];
++  for (let x = -96; x <= 96; x += 4) parts.push(`M${px(x, near)}L${px(x, far)}`);
++  for (let z = 8.5; z < far; z += 15) parts.push(`M-2000 ${((f * camHeight) / z).toFixed(1)}H3000`);
++  return parts.join("");
++})();
++
++export function StaticFloor() {
++  return (
++    <svg viewBox="0 0 1000 600" preserveAspectRatio="xMidYMin slice" focusable="false">
++      <path d={FLOOR_PATH} fill="none" stroke="currentColor" strokeWidth="1.4" strokeOpacity="0.7" vectorEffect="non-scaling-stroke" />
++    </svg>
++  );
++}
++
++/** The pre-rendered still of the ball (scripts/render-hero-balls.mjs). */
++export const BALL_STILL = "/vitrine/ball.webp";
+diff --git a/apps/web/src/components/vitrine/authStage.css b/apps/web/src/components/vitrine/authStage.css
+new file mode 100644
+index 0000000..49f5120
+--- /dev/null
++++ b/apps/web/src/components/vitrine/authStage.css
+@@ -0,0 +1,161 @@
++/* Sign-in and onboarding: the night stage of the landing (landing.css: .ld-backdrop, .ld-stars,
++   .ld-horizon, .ld-floor) follows the visitor. Phones: a thin band behind the logo. Computers:
++   the right half of the screen, with the still of the ball. Colors: design tokens only; motion
++   only under prefers-reduced-motion: no-preference. No script, no 3D. */
++.ld-auth {
++  position: relative;
++  isolation: isolate;
++  min-height: 100dvh;
++}
++
++/* ---- Phones: a band of night sky behind the logo -------------------------- */
++.ld-authStage {
++  --ld-band: 5rem;
++  --ld-horizon: 3.6rem;
++  position: absolute;
++  inset: 0 0 auto;
++  z-index: -1;
++  height: var(--ld-band);
++  overflow: hidden;
++  background: var(--os-stage);
++}
++.ld-authStage .ld-backdrop {
++  z-index: 0;
++}
++.ld-authStage .ld-backdrop::after {
++  display: none; /* the band ends on the shore below, not on the landing's long fade */
++}
++.ld-authBall {
++  display: none; /* the lazy image is not even requested on phones */
++}
++/* Night → page background under the band (same recipe as the landing's .ld-shore, shorter).
++   Outside the stage island: --os-bg is the page's own, so the dark theme shows no edge. */
++.ld-authShore {
++  position: absolute;
++  inset: 5rem 0 auto;
++  z-index: -1;
++  height: 2.25rem;
++  background: linear-gradient(to bottom, var(--os-stage), var(--os-bg)); /* browsers without color-mix() */
++  background:
++    linear-gradient(to bottom, transparent, color-mix(in srgb, var(--os-stage-line) 55%, transparent) 40%, color-mix(in srgb, var(--os-stage-line) 20%, transparent) 75%, transparent),
++    linear-gradient(
++      to bottom,
++      var(--os-stage),
++      color-mix(in oklab, var(--os-stage) 62%, var(--os-bg)) 38%,
++      color-mix(in oklab, var(--os-stage) 22%, var(--os-bg)) 68%,
++      var(--os-bg)
++    );
++  background-blend-mode: multiply, normal;
++}
++.ld-authMain {
++  padding-top: 0.5rem;
++}
++.ld-authMain > header {
++  min-height: 4.5rem;
++  margin-bottom: 1.5rem; /* the title starts below the shore, on the plain page background */
++}
++.ld-authLogo {
++  color: var(--os-on-stage);
++}
++@media (max-width: 63.99rem) {
++  /* On the night band the logo takes the stage's own blue and a light focus ring, whatever the theme. */
++  .ld-authLogo {
++    --os-accent: var(--os-stage-line);
++    --os-focus: var(--os-on-stage);
++  }
++  .ld-authStage .ld-floor {
++    -webkit-mask-image: linear-gradient(to bottom, transparent, #000 35%, transparent 92%);
++    mask-image: linear-gradient(to bottom, transparent, #000 35%, transparent 92%);
++  }
++  /* A thin strip of ground: the lanes are flattened so that the near ones show too. */
++  .ld-authStage .ld-floor svg {
++    height: 14rem;
++    transform: scaleY(0.22);
++    transform-origin: 50% 0;
++  }
++}
++
++/* ---- Computers: the form on the left, the stage on the right -------------- */
++@media (min-width: 64rem) {
++  .ld-auth {
++    display: grid;
++    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
++  }
++  .ld-authMain {
++    grid-column: 1;
++    grid-row: 1;
++    padding-top: 1rem;
++  }
++  .ld-authMain > header {
++    min-height: 0;
++    margin-bottom: 0;
++  }
++  .ld-authLogo {
++    color: var(--os-ink);
++  }
++  .ld-authShore {
++    display: none;
++  }
++  .ld-authStage {
++    --ld-horizon: 56%;
++    position: sticky;
++    top: 0;
++    inset: 0 auto auto;
++    grid-column: 2;
++    grid-row: 1;
++    z-index: 0;
++    width: 100%;
++    height: 100dvh;
++    /* a neon tube on the edge between the page and the night */
++    box-shadow:
++      inset 1px 0 0 color-mix(in srgb, var(--os-stage-line) 70%, transparent),
++      inset 1.5rem 0 2.5rem -1.5rem color-mix(in srgb, var(--os-stage-line) 45%, transparent);
++  }
++  .ld-authStage .ld-backdrop::after {
++    display: block;
++  }
++  /* The ball hovers over the lanes, its painted glow resting just under the horizon. */
++  .ld-authBall {
++    display: block;
++    position: absolute;
++    left: 50%;
++    top: var(--ld-horizon);
++    width: min(62%, 24rem);
++    aspect-ratio: 1;
++    translate: -50% -72%;
++  }
++  .ld-authBall::before {
++    content: "";
++    position: absolute;
++    left: 6%;
++    right: 6%;
++    top: 68%;
++    height: 26%;
++    border-radius: 50%;
++    background: radial-gradient(
++      closest-side,
++      color-mix(in srgb, var(--os-stage-line) 50%, transparent),
++      color-mix(in srgb, var(--os-stage-line) 20%, transparent) 40%,
++      color-mix(in srgb, var(--os-stage-haze) 30%, transparent) 70%,
++      transparent
++    );
++  }
++  .ld-authBall img {
++    position: relative;
++    display: block;
++    width: 100%;
++    height: 100%;
++  }
++}
++
++/* ---- Arrival: the stage lights up like the landing's (its own keyframes) --- */
++@media (prefers-reduced-motion: no-preference) {
++  .ld-authBall img {
++    animation: ld-ball-pop 0.7s cubic-bezier(0.2, 0.9, 0.3, 1.15) both;
++  }
++  .ld-authBall::before {
++    animation:
++      ld-halo-in 0.9s 0.38s cubic-bezier(0.16, 1, 0.3, 1) both,
++      ld-halo-breathe 5s 1.4s ease-in-out infinite alternate;
++  }
++}
