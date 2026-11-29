@@ -27,6 +27,14 @@ Directeur de projet (session principale)
 Les auditeurs corrigent ce qu'ils trouvent ; le **pôle réalisation** construit ce qui reste à faire et les demandes du propriétaire
 (le chef découpe en tâches, un développeur code, le testeur vérifie, le chef valide).
 
+## Règles de travail du propriétaire (29/11, à appliquer à chaque tâche)
+- Une seule fonctionnalité à la fois (tâches de TODO.md une par une, dans l'ordre).
+- Après chaque modification : lancer l'appli et les tests, vérifier qu'il n'y a aucune erreur, et corriger **avant** de dire que c'est fini (y compris un test e2e cassé, même sans lien apparent).
+- Un test pour chaque nouvelle fonctionnalité importante (inscriptions, tirages, paiements).
+- Compte rendu au propriétaire : 2-3 phrases simples sur ce qui a changé et comment le tester lui-même.
+- Quand tout marche : commit git avec un message clair, puis envoi sur GitHub (push).
+- Jamais de clé secrète dans le code : elles vont dans `.env` (voir `.env.example`).
+
 ## Priorités (en cas de conflit, dans cet ordre)
 1. Vitesse et clarté le jour du concours : un joueur trouve son prochain match en < 10 s.
 2. Automatisation maximale, mais l'organisateur peut **tout** corriger (historique + annulation).
