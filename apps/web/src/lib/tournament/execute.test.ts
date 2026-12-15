@@ -207,3 +207,25 @@ describe("purged tournament (B3, safety net at 6 months)", () => {
     expect(rpcCalls).toHaveLength(0);
   });
 });
+
+describe("the same operation sent twice at once", () => {
+  beforeEach(() => {
+    rpcCalls.length = 0;
+    actions = [];
+    currentMeta = {};
+  });
+
+  it("is a duplicate, not a crash, when the other send already saved the team it creates", async () => {
+    const command = { type: "team.create" as const, players: [{ firstName: "Léa", lastName: "Martin" }], source: "online" as const };
+    // The other send saved first: the state now holds the team whose ids derive from the same operation.
+    current = applyCommand(makeState({ teams: 0, status: "published" }), command, {
+      now: "2026-12-15T10:00:00.000Z",
+      newId: createIdGenerator(OP),
+      seed: OP,
+    }).state;
+    actions = [{ id: 42, tournament_id: "t1", client_op_id: OP, state_version: 8 }];
+    const res = await executeCommand({ code: "ABCD", command, clientOpId: OP, actor: null, source: "online" });
+    expect(res).toMatchObject({ ok: true, duplicate: true, actionId: 42 });
+    expect(rpcCalls).toHaveLength(0);
+  });
+});

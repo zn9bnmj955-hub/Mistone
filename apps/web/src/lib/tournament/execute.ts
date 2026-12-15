@@ -146,12 +146,12 @@ export async function executeCommand(args: {
         seed: args.clientOpId,
       });
     } catch (e) {
-      if (e instanceof EngineError) {
-        // A retried operation that was already applied is not an error.
-        const dup = await findAction(loaded.meta.id, args.clientOpId);
-        if (dup) return { ok: true, version: dup.state_version ?? loaded.version, actionId: dup.id, changes: [], duplicate: true };
-        return { ok: false, error: { code: e.code, details: e.details }, status: 422 };
-      }
+      // A retried operation that was already applied is not an error. Checked for any error: the
+      // same operation sent twice at once derives the same ids, so the engine may find its own
+      // team "already exists" (plain Error) once the other send has saved it.
+      const dup = await findAction(loaded.meta.id, args.clientOpId);
+      if (dup) return { ok: true, version: dup.state_version ?? loaded.version, actionId: dup.id, changes: [], duplicate: true };
+      if (e instanceof EngineError) return { ok: false, error: { code: e.code, details: e.details }, status: 422 };
       throw e;
     }
     if (result.changes.length === 0) {
