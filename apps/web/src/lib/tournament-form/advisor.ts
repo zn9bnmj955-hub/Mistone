@@ -1,7 +1,7 @@
 import { competitionFormatsFor, type SportConfig } from "@orgasport/sports";
 import { defaultRounds } from "./defaults";
 import { planFor } from "./build";
-import type { TournamentForm } from "./schema";
+import { poolPlan, type TournamentForm } from "./schema";
 
 /**
  * "Aide-moi à choisir": a format proposal computed from the number of teams,
@@ -34,9 +34,9 @@ export function expectedConsolationTeams(
 ): number {
   if (form.format === "single_elimination") return Math.floor(teams / 2);
   if (form.format === "pools_then_bracket") {
-    // Same split as the engine and sportIssues(): one pool up to poolSize + 1 teams.
-    const pools = teams <= form.poolSize + 1 ? 1 : Math.ceil(teams / form.poolSize);
-    return Math.max(0, teams - pools * form.poolQualifiers);
+    // Same split as the engine and sportIssues(); a pool never sends all its teams.
+    const { sizes } = poolPlan(teams, form.poolSize);
+    return Math.max(0, teams - sizes.reduce((sum, n) => sum + Math.min(form.poolQualifiers, n - 1), 0));
   }
   return 0;
 }

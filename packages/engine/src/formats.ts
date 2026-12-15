@@ -358,10 +358,11 @@ export function qualifiers(state: EngineState): { id: string; pool: string; plac
     if (set) for (const id of [...m.sideA, ...m.sideB]) set.add(id);
   }
   const eligible = (id: string) => inFinal.has(id) || (stillIn(state)(id) && !inConsolation.has(id));
+  // Never a whole pool: at most its size minus one (the form already refuses more).
   return poolLabels(state).flatMap((label) =>
     poolRanking(state, label)
       .filter(eligible)
-      .slice(0, q)
+      .slice(0, Math.min(q, poolTeams(state, label).length - 1))
       .map((id, i) => ({ id, pool: label, place: i + 1 })),
   );
 }

@@ -2,6 +2,7 @@
 export * from "./types";
 export * from "./errors";
 export { createRng, createIdGenerator, hash128, type Rng } from "./rng";
+export { poolSizes, MIN_POOL_SIZE } from "./pairing";
 export { Transaction, applyChanges, invertChanges, compactChanges, canInvert, conflictsWithLater, type Change } from "./tx";
 export { rulesFromSport, resolveConfig, defaultTournamentConfig, defaultForfeitScore, defaultConsolationSource, type StoredTournamentConfig } from "./config";
 export { resolveScore } from "./scoring";

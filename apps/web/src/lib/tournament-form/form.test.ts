@@ -6,12 +6,14 @@ import {
   consolationCImpossible,
   consolationFeeOf,
   defaultForm,
+  expectedConsolationTeams,
   firstStepWithIssue,
   isoToParis,
   mergeDraft,
   nextSaturday,
   parisToIso,
   planFor,
+  poolPlan,
   suggestFormat,
   switchSport,
   validateForm,
@@ -117,6 +119,24 @@ describe("validation", () => {
     if (!res.ok) expect(res.issues).toContainEqual({ path: "poolQualifiers", code: "too_few" });
     expect(validateForm({ ...pools, maxTeams: 8 }, getSport, today).ok).toBe(true);
     expect(validateForm({ ...pools, maxTeams: 5, poolQualifiers: 2 }, getSport, today).ok).toBe(true);
+  });
+
+  it("never qualifies a whole pool (3 qualified out of 3 refused) and never splits into pools of 2", () => {
+    const pools = { ...base, format: "pools_then_bracket", poolSize: 3 };
+    const res = validateForm({ ...pools, maxTeams: 9, poolQualifiers: 3 }, getSport, today);
+    expect(res.ok).toBe(false);
+    if (!res.ok) expect(res.issues).toContainEqual({ path: "poolQualifiers", code: "too_many" });
+    // 7 teams in pools of 3 → 4 + 3: the pool of 3 sends 2 at most.
+    expect(poolPlan(7, 3)).toEqual({ sizes: [4, 3], maxQualifiers: 2 });
+    expect(validateForm({ ...pools, maxTeams: 7, poolQualifiers: 2 }, getSport, today).ok).toBe(true);
+    // 5 teams in pools of 3 → one pool of 5.
+    expect(poolPlan(5, 3)).toEqual({ sizes: [5], maxQualifiers: 4 });
+    expect(validateForm({ ...pools, maxTeams: 5, poolQualifiers: 2 }, getSport, today).ok).toBe(true);
+    // 16 in pools of 4 with 4 qualifiers: a whole pool.
+    const four = validateForm({ ...pools, poolSize: 4, maxTeams: 16, poolQualifiers: 4 }, getSport, today);
+    expect(four.ok).toBe(false);
+    // The concours B counts the non-qualified of the real pools (4 + 3 with 2 qualified each → 3).
+    expect(expectedConsolationTeams({ format: "pools_then_bracket", poolSize: 3, poolQualifiers: 2 }, 7)).toBe(3);
   });
 
   it("rejects dates in the past and closings after the start", () => {

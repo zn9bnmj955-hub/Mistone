@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { poolSizes } from "@orgasport/engine";
 import { CATEGORIES, COMPETITION_FORMATS, RANKING_CRITERIA, competitionFormatsFor, type SportConfig } from "@orgasport/sports";
 import { DATE_RE, TIME_RE, parisToIso } from "./time";
 
@@ -206,9 +207,10 @@ export function sportIssues(form: TournamentForm, sport: SportConfig, today: str
   if (form.reservedLabels.some((l) => !labels.has(l))) add("reservedLabels", "unknown_venue");
   if (form.reservedLabels.length >= form.venueCount) add("reservedLabels", "all_reserved");
   if (form.format === "pools_then_bracket") {
-    // Same split as the engine (poolSizes): a final needs at least two qualifiers.
-    const pools = form.maxTeams <= form.poolSize + 1 ? 1 : Math.ceil(form.maxTeams / form.poolSize);
-    if (pools * form.poolQualifiers < 2) add("poolQualifiers", "too_few");
+    // Same split as the engine: a final needs at least two qualifiers, and a pool is never qualified as a whole.
+    const plan = poolPlan(form.maxTeams, form.poolSize);
+    if (plan.sizes.length * form.poolQualifiers < 2) add("poolQualifiers", "too_few");
+    else if (form.poolQualifiers > plan.maxQualifiers) add("poolQualifiers", "too_many");
   }
   if (form.pause === "afterPools" && form.format !== "pools_then_bracket") add("pause", "needs_pools");
   if (form.pause !== "none" && form.format !== "pools_then_bracket" && form.format !== "single_elimination") add("pause", "not_applicable");
@@ -217,6 +219,15 @@ export function sportIssues(form: TournamentForm, sport: SportConfig, today: str
   if (sport.scoring.mode !== "time" && form.durationMinutes != null) add("durationMinutes", "not_applicable");
   if (form.coOrganizers.some((e) => e.toLowerCase() === form.organizer.email.toLowerCase())) add("coOrganizers", "same_as_organizer");
   return issues;
+}
+
+/**
+ * Pools drawn for `teams` teams (the engine's split: never a pool of 2) and the
+ * most qualifiers per pool: the smallest pool minus one (at least 1).
+ */
+export function poolPlan(teams: number, poolSize: number): { sizes: number[]; maxQualifiers: number } {
+  const sizes = poolSizes(Math.max(teams, 3), poolSize);
+  return { sizes, maxQualifiers: Math.max(1, Math.min(4, Math.min(...sizes) - 1)) };
 }
 
 export function venueLabelsOf(form: Pick<TournamentForm, "venueCount" | "venueLabels">): string[] {

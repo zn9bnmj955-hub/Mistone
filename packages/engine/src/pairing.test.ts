@@ -128,6 +128,25 @@ describe("pools", () => {
       expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
     }
   });
+  it("never makes a pool of fewer than 3 teams (5 → 5, 7 → 4 + 3)", () => {
+    expect(poolSizes(5, 3)).toEqual([5]);
+    expect(poolSizes(7, 3)).toEqual([4, 3]);
+    expect(poolSizes(8, 3)).toEqual([4, 4]);
+    expect(poolSizes(9, 3)).toEqual([3, 3, 3]);
+    expect(poolSizes(10, 3)).toEqual([4, 3, 3]);
+    expect(poolSizes(9, 8)).toEqual([9]);
+    expect(poolSizes(11, 8)).toEqual([6, 5]);
+    for (let size = 3; size <= 8; size++) {
+      for (let n = 3; n <= 300; n++) {
+        const sizes = poolSizes(n, size);
+        expect(sizes.reduce((a, b) => a + b, 0)).toBe(n);
+        expect(Math.min(...sizes), `${n} teams in pools of ${size}`).toBeGreaterThanOrEqual(3);
+        expect(Math.max(...sizes) - Math.min(...sizes)).toBeLessThanOrEqual(1);
+        // As many pools as the target size asks for, unless that would make a pool of 2.
+        expect(sizes.length).toBe(n <= size + 1 ? 1 : Math.min(Math.ceil(n / size), Math.floor(n / 3)));
+      }
+    }
+  });
   it("spreads clubs across pools", () => {
     const list = teams(16, (i) => `club-${i % 4}`);
     const pools = distributeInPools(list, [4, 4, 4, 4], createRng("p"), { seeding: false, avoidSameClub: true });

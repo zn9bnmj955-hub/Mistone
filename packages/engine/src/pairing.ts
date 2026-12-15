@@ -236,10 +236,17 @@ export function roundRobinSchedule(ids: string[]): [string | null, string | null
   return rounds;
 }
 
-/** Splits n teams into pools of `size` (some pools one smaller), never below 3 when avoidable. */
+/** Smallest pool ever drawn: a pool of 2 is a single game, not a pool. */
+export const MIN_POOL_SIZE = 3;
+
+/**
+ * Splits n teams into balanced pools of about `size` (sizes differ by one at most),
+ * never a pool below 3: when n does not allow it, there are fewer, larger pools
+ * (5 teams in pools of 3 → one pool of 5; 7 → 4 + 3). Up to size + 1 teams, one pool.
+ */
 export function poolSizes(n: number, size: number): number[] {
   if (n <= size + 1) return [n];
-  const count = Math.ceil(n / size);
+  const count = Math.max(1, Math.min(Math.ceil(n / size), Math.floor(n / MIN_POOL_SIZE)));
   const base = Math.floor(n / count);
   const extra = n % count;
   return Array.from({ length: count }, (_, i) => base + (i < extra ? 1 : 0));

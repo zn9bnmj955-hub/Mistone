@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { applyCommand, type Command } from "./commands";
 import { EngineError } from "./errors";
-import { canDrawNext, isPauseHeld, pausedAt } from "./formats";
+import { canDrawNext, isPauseHeld, pausedAt, poolLabels, poolTeams, qualifiers } from "./formats";
 import { isAfterCadragePoint, isOfficeBye, isPowerOfTwo, matchesOfRound, roundLabel, roundsOf } from "./queries";
 import { createIdGenerator, createRng, type Rng } from "./rng";
 import { makeState, PLAYABLE_STATUSES, randomScore, type TestConfig } from "./test-helpers";
@@ -76,9 +76,11 @@ function scenario(seed: number): Scenario {
     consolation: { enabled: b, entry: "auto" },
     consolationC: { enabled: c, entry: "auto" },
     pause,
+    // Pools of 3 or 4 (own generator: the other draws of the scenario are unchanged).
+    ...(pools ? { pools: { size: createRng(`m8-pools-${seed}`).next() < 0.4 ? 3 : 4, qualifiers: 2, system: "gsl" as const } } : {}),
   };
   const absent = teams > 4 ? rng.int(Math.max(1, Math.floor(teams / 10))) : 0;
-  const label = `seed ${seed}: ${teams} teams (${absent} absent), ${pools ? "pools" : "no pools"}, k=${k}, B=${b}, C=${c}, pause=${JSON.stringify(pause)}`;
+  const label = `seed ${seed}: ${teams} teams (${absent} absent), ${pools ? `pools of ${config.pools!.size}` : "no pools"}, k=${k}, B=${b}, C=${c}, pause=${JSON.stringify(pause)}`;
   // From a third of the terrains needed (long queues) to all of them.
   const venues = Math.max(1, Math.round((teams / 2) * (0.3 + 0.7 * rng.next())));
   return { teams, venues, config, absent, label };
@@ -86,8 +88,15 @@ function scenario(seed: number): Scenario {
 
 const fail = (message: string): never => expect.fail(message);
 
-/** Draw rules that must hold at any time (M2 rules 1-3). */
+/** Draw rules that must hold at any time (M2 rules 1-3), and the pools (audit 15). */
 function checkDrawInvariants(s: EngineState, label: string) {
+  const labels = poolLabels(s);
+  for (const l of labels) {
+    const size = poolTeams(s, l).length;
+    if (size < 3) fail(`${label} — pool ${l} of ${size} teams`);
+    const q = qualifiers(s).filter((x) => x.pool === l).length;
+    if (q >= size) fail(`${label} — pool ${l}: ${q} qualified out of ${size}`);
+  }
   for (const bracket of BRACKETS) {
     const exempted = new Set<string>();
     for (const r of roundsOf(s, bracket)) {

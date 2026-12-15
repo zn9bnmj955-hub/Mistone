@@ -1,4 +1,5 @@
 import { compareRounds, isFinalPhaseMatch } from "./bracket";
+import { poolSizes } from "./pairing";
 import { ACTIVE_ON_VENUE, isFinished } from "./queries";
 import type { Transaction } from "./tx";
 import type { CompetitionFormat, EngineContext, EngineState, Match, SportRules } from "./types";
@@ -171,7 +172,7 @@ export function estimatePlan(input: PlanInput): Plan {
     for (let i = main.length; i <= cons.length; i++) perRound.push({ kind: "elimination", matches: cons[i - 1] ?? 0 });
   } else if (input.format === "pools_then_bracket") {
     const size = input.poolSize ?? 4;
-    const pools = Math.max(1, Math.ceil(n / size));
+    const pools = poolSizes(n, size).length;
     const perPoolRounds = input.poolSystem === "round_robin" ? [size - 1, (size * (size - 1)) / 2] : [3, 5];
     const roundCount = input.poolSystem === "round_robin" ? perPoolRounds[0]! : 3;
     const gsl = [2, 2, 1];

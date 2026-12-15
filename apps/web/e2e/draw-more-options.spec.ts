@@ -33,6 +33,8 @@ test("draw step: folded options open again when one is in error", async ({ page 
 
   // Pools, then a pause after the pools (an advanced option).
   await page.getByRole("radio", { name: /Poules puis phase finale/ }).click();
+  // The split of the pools and the most qualifiers per pool are shown (never a whole pool qualified).
+  await expect(page.getByTestId("pool-split")).toContainText(/poule\(s\) de \d.*Au plus \d qualifié/);
   await page.getByRole("button", { name: /Plus d'options/ }).click();
   await page.locator("label", { has: pauseAfterPools }).click();
   await expect(pauseAfterPools).toBeChecked();

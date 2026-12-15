@@ -7,7 +7,7 @@ import { ChoiceCard } from "@/components/ui/ChoiceCard";
 import { cn } from "@/components/ui/cn";
 import { useState } from "react";
 import { TextField } from "@/components/ui/TextField";
-import { consolationCImpossible, defaultRounds, expectedConsolationTeams, type TournamentForm } from "@/lib/tournament-form";
+import { consolationCImpossible, defaultRounds, expectedConsolationTeams, poolPlan, type TournamentForm } from "@/lib/tournament-form";
 import { Choice, Group, Help, Stepper, Toggle } from "../fields";
 import { FormatAdvisor } from "../FormatAdvisor";
 import { formatLabel, hm } from "../display";
@@ -28,6 +28,12 @@ export function DrawStep({ form, sport, update, error, vars }: StepProps) {
   const elimination = form.format === "single_elimination" || form.format === "pools_then_bracket";
   // The B fee text is kept while typing ("5," is not a number yet).
   const [feeText, setFeeText] = useState<string | null>(null);
+  // Pools drawn with the maximum number of teams (the engine's split) and the most qualifiers per pool.
+  const pools = poolPlan(form.maxTeams, form.poolSize);
+  const poolSplit = [...new Set(pools.sizes)]
+    .sort((a, b) => b - a)
+    .map((size) => fmt(t.poolSplitPart, { count: pools.sizes.filter((n) => n === size).length, size }))
+    .join(t.poolSplitAnd);
   const feeInvalid = feeText !== null && parseEuros(feeText) === null;
   // Advanced options (C, B fee, 2 days) stay folded unless already used or wrong.
   const advancedUsed = form.consolationC || form.consolationFeeCents > 0 || form.pause !== "none";
@@ -200,17 +206,29 @@ export function DrawStep({ form, sport, update, error, vars }: StepProps) {
       {form.format === "pools_then_bracket" && (
         <Group title={t.pools} text={sport.defaults.poolSystem === "gsl" && form.poolSize === 4 ? t.poolGsl : undefined}>
           <div className="grid gap-4 sm:grid-cols-2">
-            <Stepper id={fid("poolSize")} label={t.poolSize} value={form.poolSize} min={3} max={8} error={error("poolSize")} onChange={(poolSize) => update({ poolSize, poolQualifiers: Math.min(form.poolQualifiers, poolSize - 1) })} />
+            <Stepper
+              id={fid("poolSize")}
+              label={t.poolSize}
+              value={form.poolSize}
+              min={3}
+              max={8}
+              error={error("poolSize")}
+              onChange={(poolSize) => update({ poolSize, poolQualifiers: Math.min(form.poolQualifiers, poolPlan(form.maxTeams, poolSize).maxQualifiers) })}
+            />
             <Stepper
               id={fid("poolQualifiers")}
               label={t.poolQualifiers}
               value={form.poolQualifiers}
               min={1}
-              max={Math.min(4, form.poolSize - 1)}
+              max={pools.maxQualifiers}
               error={error("poolQualifiers")}
               onChange={(poolQualifiers) => update({ poolQualifiers })}
             />
           </div>
+          <p className="text-sm text-ink-soft" data-testid="pool-split">
+            {fmt(t.poolSplit, { teams: form.maxTeams, teamNoun: vars.teamNoun ?? "", split: poolSplit, max: pools.maxQualifiers })}
+            {sport.defaults.poolSystem === "gsl" && pools.sizes.some((n) => n !== 4) ? ` ${fmt(t.poolRoundRobin, { teamNoun: vars.teamNoun ?? "" })}` : ""}
+          </p>
         </Group>
       )}
 
