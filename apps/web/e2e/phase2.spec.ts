@@ -70,14 +70,34 @@ test.describe("public tournament page", () => {
     const { state } = await staffState(request);
     const playing = Object.values(state.matches).find((m) => m.status === "playing")!;
     const teamNumber = state.teams[playing.sideA[0]!]!.number;
+    // Wait for the page to have JOINED the Realtime channel (server reply "ok"),
+    // not for a fixed delay: a broadcast sent before the join is lost and the
+    // page would only catch up with the 25-35 s fallback polling.
+    const joined = page.waitForEvent("websocket").then((ws) =>
+      ws.waitForEvent("framereceived", {
+        predicate: (f) => {
+          try {
+            const m = JSON.parse(String(f.payload)) as { topic?: string; event?: string; payload?: { status?: string } };
+            return m.topic === "realtime:tournament:7KQ2" && m.event === "phx_reply" && m.payload?.status === "ok";
+          } catch {
+            return false;
+          }
+        },
+        timeout: 15_000,
+      }),
+    );
     await page.goto(`/c/7KQ2?equipe=${teamNumber}`);
     await expect(page.locator("#mon-equipe")).not.toContainText("Gagné 13–4");
-    await page.waitForTimeout(1500); // websocket joined
+    await joined;
+    // The page refreshes 0.5 to 6 s after the broadcast (spread on purpose,
+    // at most 10 s after its previous refresh): wait for that fragment request.
+    const refreshed = page.waitForResponse((r) => r.url().includes("fragment=1") && r.status() === 200, { timeout: 20_000 });
     const res = await request.post("/api/t/7KQ2/commands", {
       data: { clientOpId: crypto.randomUUID(), command: { type: "match.score", matchId: playing.id, scoreA: 13, scoreB: 4 } },
     });
     expect(res.ok()).toBe(true);
-    await expect(page.locator("#mon-equipe")).toContainText("Gagné 13–4", { timeout: 10_000 });
+    await refreshed;
+    await expect(page.locator("#mon-equipe")).toContainText("Gagné 13–4", { timeout: 15_000 });
   });
 
   test("printable A4 poster with the QR code", async ({ page }) => {
