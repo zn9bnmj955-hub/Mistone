@@ -55,7 +55,7 @@ test.describe("feed and notifications", () => {
   });
 
   test("a guest is offered « À vous ! » on the team page, asked only on click", async ({ browser }) => {
-    const endpoint = `https://push.example/orgasport-e2e-${Date.now().toString(36)}`;
+    const endpoint = `https://fcm.googleapis.com/fcm/send/orgasport-e2e-${Date.now().toString(36)}`;
     const context = await browser.newContext();
     await context.addInitScript(MOCK_PUSH(endpoint));
     const page = await context.newPage();

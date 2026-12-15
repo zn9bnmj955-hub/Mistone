@@ -3,6 +3,7 @@ import { z } from "zod";
 import { isShortCode, normalizeShortCode } from "@orgasport/engine";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
+import { isAllowedPushEndpoint, MAX_DEVICES_PER_TEAM } from "@/lib/notifications/push-endpoint";
 import { clientIp, json, rateLimit } from "@/lib/tournament/http";
 
 /**
@@ -11,7 +12,11 @@ import { clientIp, json, rateLimit } from "@/lib/tournament/http";
  * account linked so every team they play in reaches this device.
  */
 const keys = z.object({ p256dh: z.string().min(16).max(200), auth: z.string().min(8).max(100) });
-const subscription = z.object({ endpoint: z.url().max(1000).startsWith("https://"), keys });
+const subscription = z.object({
+  // Only the browsers' push services (FCM, Mozilla, Apple, Windows): see push-endpoint.ts.
+  endpoint: z.string().max(1000).refine(isAllowedPushEndpoint),
+  keys,
+});
 const body = z.object({
   subscription,
   code: z.string().max(8).optional(),
@@ -42,6 +47,15 @@ async function resolveTeam(rawCode: string | undefined, team: number | undefined
   return tm ? { tournamentId: t.id, teamId: tm.id, closed } : null;
 }
 
+async function teamIsFull(admin: ReturnType<typeof createAdminClient>, teamId: string, subscriptionId: string | null): Promise<boolean> {
+  if (subscriptionId) {
+    const { data: already } = await admin.from("push_targets").select("id").eq("subscription_id", subscriptionId).eq("team_id", teamId).maybeSingle();
+    if (already) return false;
+  }
+  const { count } = await admin.from("push_targets").select("id", { count: "exact", head: true }).eq("team_id", teamId);
+  return (count ?? 0) >= MAX_DEVICES_PER_TEAM;
+}
+
 export async function POST(request: NextRequest) {
   if (!(await rateLimit(`push:ip:${clientIp(request)}`, 30, 600))) return json({ error: { code: "RATE_LIMITED" } }, 429);
   const parsed = body.safeParse(await request.json().catch(() => null));
@@ -53,6 +67,12 @@ export async function POST(request: NextRequest) {
   const userId = await viewerId();
   const admin = createAdminClient();
   const { data: existing } = await admin.from("push_subscriptions").select("id, user_id").eq("endpoint", sub.endpoint).maybeSingle();
+  // A team is followed by at most MAX_DEVICES_PER_TEAM devices. A device already
+  // following it is always welcome back; a new one beyond the cap is refused
+  // (never replacing the oldest: a stranger could otherwise unplug the players).
+  if (target.teamId && (await teamIsFull(admin, target.teamId, existing?.id ?? null))) {
+    return json({ error: { code: "TOO_MANY_DEVICES", max: MAX_DEVICES_PER_TEAM } }, 409);
+  }
   let id = existing?.id;
   if (existing) {
     await admin
