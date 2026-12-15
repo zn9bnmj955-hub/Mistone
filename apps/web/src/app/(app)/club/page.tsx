@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { connection } from "next/server";
 import { Suspense, type ReactNode } from "react";
 import { getSport } from "@orgasport/sports";
 import { Icon } from "@orgasport/ui";
@@ -16,10 +17,15 @@ import { NoClub } from "@/components/club/NoClub";
 import { formatLongDate, groupClubTournaments } from "@/components/club/model";
 import { clubLogoUrl, getClubContext, listDashboardTournaments, type DashboardTournament } from "@/lib/data/clubs";
 import { formatDay, formatTime } from "@/lib/format";
+import { registrationWindow } from "@/lib/tournament/registration-rules";
+import { tournamentBadge } from "@/components/catalog/model";
 import { getViewer } from "@/lib/viewer";
 import { deleteDraft } from "./actions";
 
 export const metadata: Metadata = { title: getMessages().club.title, robots: { index: false } };
+
+/** Request time, read after connection() (kept out of the component body for the purity rule). */
+const requestTime = () => Date.now();
 
 function whenOf(iso: string | null): string {
   if (!iso) return "";
@@ -32,9 +38,10 @@ function registrationsOf(t: DashboardTournament): string {
 }
 
 /** One tournament: sport, name, date, live counts, then its shortcuts. */
-function TournamentRow({ t, children, counts = true }: { t: DashboardTournament; children: ReactNode; counts?: boolean }) {
+function TournamentRow({ t, nowMs, children, counts = true }: { t: DashboardTournament; nowMs: number; children: ReactNode; counts?: boolean }) {
   const m = getMessages();
   const sport = getSport(t.sport_slug);
+  const badge = tournamentBadge(t.status, registrationWindow(t, t.activeTeams, nowMs));
   return (
     <li data-sport={sport?.accentToken} className="grid gap-3 rounded-[var(--radius-lg)] border border-line bg-surface p-4 card-depth">
       <div className="flex items-start gap-3">
@@ -51,7 +58,7 @@ function TournamentRow({ t, children, counts = true }: { t: DashboardTournament;
             </p>
           )}
         </div>
-        <Badge tone={t.status === "live" ? "live" : t.status === "published" ? "accent" : "neutral"}>{m.status[t.status]}</Badge>
+        <Badge tone={badge.tone}>{badge.label}</Badge>
       </div>
       <div className="flex flex-wrap gap-2">{children}</div>
     </li>
@@ -70,6 +77,8 @@ async function Dashboard() {
   if (!ctx) return <NoClub viewer={await getViewer()} />;
   const { club, isAdmin } = ctx;
   const { current, drafts, past } = groupClubTournaments(await listDashboardTournaments(club.id));
+  await connection(); // the status badges depend on the current time
+  const nowMs = requestTime();
   const small = buttonClass("outline");
 
   return (
@@ -96,7 +105,7 @@ async function Dashboard() {
       <Section title={t.current.title}>
         <List items={current} empty={t.current.empty}>
           {(row) => (
-            <TournamentRow key={row.id} t={row}>
+            <TournamentRow key={row.id} t={row} nowMs={nowMs}>
               <Link href={`/club/concours/${row.id}`} className={buttonClass("primary")}>
                 {t.links.manage}
               </Link>
@@ -120,7 +129,7 @@ async function Dashboard() {
       <Section title={t.drafts.title}>
         <List items={drafts} empty={t.drafts.empty}>
           {(row) => (
-            <TournamentRow key={row.id} t={row} counts={false}>
+            <TournamentRow key={row.id} t={row} nowMs={nowMs} counts={false}>
               {row.updated_at && <p className="basis-full text-sm text-ink-soft">{fmt(t.drafts.updated, { date: formatLongDate(row.updated_at) })}</p>}
               <Link href={`/club/concours/${row.id}/modifier`} className={buttonClass("primary")}>
                 {t.drafts.continue}
@@ -145,7 +154,7 @@ async function Dashboard() {
       <Section title={t.finished.title}>
         <List items={past} empty={t.finished.empty}>
           {(row) => (
-            <TournamentRow key={row.id} t={row}>
+            <TournamentRow key={row.id} t={row} nowMs={nowMs}>
               <Link href={`/club/concours/${row.id}`} className={small}>
                 {t.links.manage}
               </Link>

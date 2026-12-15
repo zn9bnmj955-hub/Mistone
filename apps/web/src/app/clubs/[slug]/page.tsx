@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { getSport } from "@orgasport/sports";
 import { Icon } from "@orgasport/ui";
@@ -19,6 +20,9 @@ import { getViewer } from "@/lib/viewer";
 import { setFollowClub } from "@/app/(app)/club/actions";
 
 type Params = Promise<{ slug: string }>;
+
+/** Request time, read after connection() (kept out of the component body for the purity rule). */
+const requestTime = () => Date.now();
 
 /**
  * The app navigation reads the pathname, unknown before the request for a
@@ -82,6 +86,8 @@ async function ClubPublic({ params }: { params: Params }) {
   const found = await getPublicClub((await params).slug);
   if (!found) notFound();
   const { club, upcoming, past, announcements } = found;
+  await connection(); // registration badges depend on the current time (the club facts stay cached)
+  const nowMs = requestTime();
   const sports = club.sports.map((slug) => getSport(slug)).filter((s) => s !== undefined);
   const place = [club.postcode, club.city].filter(Boolean).join(" ");
 
@@ -119,7 +125,7 @@ async function ClubPublic({ params }: { params: Params }) {
           <ul className="grid gap-3 md:grid-cols-2">
             {upcoming.map((card) => (
               <li key={card.id}>
-                <TournamentCard t={card} />
+                <TournamentCard t={card} nowMs={nowMs} />
               </li>
             ))}
           </ul>

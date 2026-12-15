@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { getSport } from "@orgasport/sports";
 import { Icon } from "@orgasport/ui";
@@ -15,6 +16,8 @@ import { countTeams, formatLongDate } from "@/components/club/model";
 import { getManagedTournament, listManagedRegistrations, listTournamentPayments, listTournamentStaff } from "@/lib/data/clubs";
 import { formatDay, formatEuros, formatTime } from "@/lib/format";
 import { getViewer } from "@/lib/viewer";
+import { registrationWindow } from "@/lib/tournament/registration-rules";
+import { tournamentBadge } from "@/components/catalog/model";
 
 export const metadata: Metadata = { title: getMessages().clubSpace.manage.registrations.title, robots: { index: false } };
 
@@ -22,6 +25,9 @@ export const metadata: Metadata = { title: getMessages().clubSpace.manage.regist
 export const instant = false;
 
 type Params = Promise<{ id: string }>;
+/** Request time, read after connection() (kept out of the component body for the purity rule). */
+const requestTime = () => Date.now();
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 async function Manage({ params }: { params: Params }) {
@@ -40,6 +46,8 @@ async function Manage({ params }: { params: Params }) {
 
   const [teams, staff, payments] = await Promise.all([listManagedRegistrations(id), listTournamentStaff(id), listTournamentPayments(id)]);
   const counts = countTeams(teams);
+  await connection(); // the status badge depends on the current time
+  const badge = tournamentBadge(tournament.status, registrationWindow(tournament, counts.active, requestTime()));
   const sport = getSport(tournament.sport_slug);
   const code = tournament.short_code;
   const r = t.registrations;
@@ -52,7 +60,7 @@ async function Manage({ params }: { params: Params }) {
     <div className="grid gap-8" data-sport={sport?.accentToken}>
       <header className="grid gap-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Badge tone={tournament.status === "live" ? "live" : tournament.status === "published" ? "accent" : "neutral"}>{m.status[tournament.status]}</Badge>
+          <Badge tone={badge.tone}>{badge.label}</Badge>
           <span className="text-sm font-bold tabular text-ink-soft">{code}</span>
         </div>
         <h1 className="display text-5xl">{tournament.name}</h1>

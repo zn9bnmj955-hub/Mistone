@@ -6,6 +6,7 @@ import { createPublicClient } from "@/lib/supabase/public";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 import { publicTeamLabel } from "@/lib/names";
+import { countTeams, type TeamStatus } from "@/components/club/model";
 
 export type TournamentCard = Pick<
   Tables<"tournaments">,
@@ -16,6 +17,8 @@ export type TournamentCard = Pick<
   | "sport_slug"
   | "starts_at"
   | "registration_closes_at"
+  | "registration_mode"
+  | "waitlist_enabled"
   | "city"
   | "lat"
   | "lng"
@@ -25,19 +28,26 @@ export type TournamentCard = Pick<
   | "fee_per"
   | "prize_text"
   | "eligibility"
-> & { club: { name: string; slug: string } | null; teamCount: number; distanceKm?: number };
+> & {
+  club: { name: string; slug: string } | null;
+  /** Teams that hold a place (waiting list and withdrawn left out), as in the catalog. */
+  teamCount: number;
+  waitlistTeams: number;
+  distanceKm?: number;
+};
 
 const CARD_COLUMNS =
-  "id, short_code, name, status, sport_slug, starts_at, registration_closes_at, city, lat, lng, team_format, max_teams, fee_cents, fee_per, prize_text, eligibility, clubs (name, slug), teams (count)";
+  "id, short_code, name, status, sport_slug, starts_at, registration_closes_at, registration_mode, waitlist_enabled, city, lat, lng, team_format, max_teams, fee_cents, fee_per, prize_text, eligibility, clubs (name, slug), teams (status)";
 
-type CardRow = Omit<TournamentCard, "club" | "teamCount"> & {
+type CardRow = Omit<TournamentCard, "club" | "teamCount" | "waitlistTeams"> & {
   clubs: { name: string; slug: string } | null;
-  teams: { count: number }[];
+  teams: { status: TeamStatus }[];
 };
 
 function toCard(row: CardRow): TournamentCard {
   const { clubs, teams, ...rest } = row;
-  return { ...rest, club: clubs, teamCount: teams[0]?.count ?? 0 };
+  const c = countTeams(teams);
+  return { ...rest, club: clubs, teamCount: c.active, waitlistTeams: c.waitlist };
 }
 
 export function distanceKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }): number {
@@ -202,13 +212,13 @@ export async function listClubTournaments(clubId: string) {
   const supabase = await createClient();
   const { data } = await supabase
     .from("tournaments")
-    .select("id, short_code, name, status, sport_slug, starts_at, max_teams, teams (count)")
+    .select("id, short_code, name, status, sport_slug, starts_at, registration_closes_at, registration_mode, waitlist_enabled, max_teams, teams (status)")
     .eq("club_id", clubId)
     .order("starts_at", { ascending: true });
   // Live first, then upcoming (soonest first), then drafts, then past ones.
   const order: Record<string, number> = { live: 0, check_in: 1, registration_closed: 2, published: 3, draft: 4, finished: 5, archived: 6 };
   return (data ?? [])
-    .map((t) => ({ ...t, teamCount: t.teams[0]?.count ?? 0 }))
+    .map(({ teams, ...t }) => ({ ...t, teamCount: countTeams(teams).active }))
     .sort((a, b) => (order[a.status] ?? 9) - (order[b.status] ?? 9));
 }
 

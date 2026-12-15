@@ -25,9 +25,22 @@ export type RegistrationMeta = {
  */
 export type RegistrationWindow = "open" | "waitlist" | "full" | "closed" | "onsite_only";
 
-export function registrationWindow(meta: RegistrationMeta, activeTeams: number, nowMs: number): RegistrationWindow {
+/** What the registration window needs: every card, list or page that shows it passes these. */
+export type RegistrationWindowInput = Pick<RegistrationMeta, "status" | "registration_mode" | "registration_closes_at" | "max_teams" | "waitlist_enabled"> & {
+  /** Start of the tournament: registrations are closed once it is reached, closing time or not. */
+  starts_at?: string | null;
+};
+
+/**
+ * The single rule for « Inscriptions ouvertes / closes / complet / liste
+ * d'attente », shared by the feed, the catalog, the club pages, the details
+ * page, the light /c/… pages and the server that accepts a registration.
+ * Instants are compared, so the time zone (Europe/Paris) plays no part.
+ */
+export function registrationWindow(meta: RegistrationWindowInput, activeTeams: number, nowMs: number): RegistrationWindow {
   if (meta.status !== "published") return "closed";
   if (meta.registration_closes_at && Date.parse(meta.registration_closes_at) <= nowMs) return "closed";
+  if (meta.starts_at && Date.parse(meta.starts_at) <= nowMs) return "closed";
   if (meta.registration_mode === "onsite") return "onsite_only";
   if (meta.max_teams !== null && activeTeams >= meta.max_teams) return meta.waitlist_enabled ? "waitlist" : "full";
   return "open";

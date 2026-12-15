@@ -146,33 +146,92 @@ describe("card", () => {
     expect(model.placesInfo(model.toCardModel(row({ max_teams: null }), NOW))).toEqual({ text: "23 équipes inscrites", fill: null, full: false });
   });
 
-  it("accepts the home feed shape (no registration state)", () => {
-    const c = model.toCardModel({
-      id: "t2",
-      short_code: "TR8E",
-      name: "Concours de l'été",
-      status: "published",
-      sport_slug: "petanque",
-      starts_at: "2026-10-24T12:30:00Z",
-      registration_closes_at: null,
-      city: "Aubagne",
-      lat: null,
-      lng: null,
-      team_format: "triplette",
-      max_teams: 16,
-      fee_cents: 0,
-      fee_per: "team",
-      prize_text: null,
-      eligibility: "licensed",
-      club: { name: "Club", slug: "club" },
-      teamCount: 4,
-      distanceKm: 12.4,
-    });
-    expect(c).toMatchObject({ window: null, activeTeams: 4, clubName: "Club", distanceKm: 12.4, competitionFormat: null });
-    expect(model.cardAction(c)).toBeNull();
-    expect(model.statusBadge(c).label).toBe("Inscriptions ouvertes");
+  it("never says « Inscriptions ouvertes » once the tournament date has passed (catalog row)", () => {
+    const later = Date.parse("2026-10-24T12:30:00Z") + 60_000;
+    for (const patch of [{}, { registration_closes_at: null }, { registration_closes_at: "2026-10-30T00:00:00Z" }, { active_teams: 64 }]) {
+      const c = model.toCardModel(row(patch), later);
+      expect(c.window).toBe("closed");
+      expect(model.statusBadge(c).label).toBe("Inscriptions closes");
+      expect(model.cardAction(c)).toBeNull();
+      expect(model.placesInfo(c).text).not.toContain("places");
+    }
+  });
+});
+
+describe("home feed and club page cards: same rule as the catalog", () => {
+  type Home = import("@/lib/data/tournaments").TournamentCard;
+  const home = (patch: Partial<Home> = {}): Home => ({
+    id: "t2",
+    short_code: "GP3M",
+    name: "Grand Prix de la ville",
+    status: "published",
+    sport_slug: "petanque",
+    starts_at: "2026-10-24T12:30:00Z",
+    registration_closes_at: "2026-10-24T11:30:00Z",
+    registration_mode: "both",
+    waitlist_enabled: true,
+    city: "Aubagne",
+    lat: null,
+    lng: null,
+    team_format: "triplette",
+    max_teams: 16,
+    fee_cents: 0,
+    fee_per: "team",
+    prize_text: null,
+    eligibility: "licensed",
+    club: { name: "Club", slug: "club" },
+    teamCount: 4,
+    waitlistTeams: 0,
+    distanceKm: 12.4,
+    ...patch,
+  });
+  /** The feed card and the catalog card of the same tournament, at the same time. */
+  const both = (h: Partial<Home>, r: Partial<Row>, now: number) => [model.toCardModel(home(h), now), model.toCardModel(row(r), now)];
+
+  it("open: same badge and shortcut as the catalog", () => {
+    const [feed, catalog] = both({}, {}, NOW);
+    expect(feed).toMatchObject({ window: "open", activeTeams: 4, clubName: "Club", distanceKm: 12.4, competitionFormat: null });
+    expect(model.statusBadge(feed)).toEqual(model.statusBadge(catalog!));
+    expect(model.statusBadge(feed)).toEqual({ tone: "accent", label: "Inscriptions ouvertes" });
+    expect(model.cardAction(feed)?.kind).toBe("register");
   });
 
+  it("past (GP3M seen after its date): « Inscriptions closes », like the catalog", () => {
+    const after = Date.parse("2026-10-25T08:00:00Z");
+    const [feed, catalog] = both({}, {}, after);
+    expect(model.statusBadge(feed)).toEqual({ tone: "neutral", label: "Inscriptions closes" });
+    expect(model.statusBadge(feed)).toEqual(model.statusBadge(catalog!));
+    expect(model.cardAction(feed)).toBeNull();
+    // No closing time at all: the start time closes registrations.
+    const started = model.toCardModel(home({ registration_closes_at: null }), Date.parse("2026-10-24T12:31:00Z"));
+    expect(model.statusBadge(started).label).toBe("Inscriptions closes");
+  });
+
+  it("full: waiting list or « Complet », counting only the teams that hold a place", () => {
+    const wait = model.toCardModel(home({ teamCount: 16, waitlistTeams: 2 }), NOW);
+    expect(model.statusBadge(wait)).toEqual({ tone: "warning", label: "Liste d'attente" });
+    expect(model.placesInfo(wait).text).toBe("Complet · liste d'attente · 2 en attente");
+    const full = model.toCardModel(home({ teamCount: 16, waitlist_enabled: false }), NOW);
+    expect(model.statusBadge(full).label).toBe("Complet");
+    expect(model.cardAction(full)).toBeNull();
+  });
+
+  it("without the current time, never claims « Inscriptions ouvertes »", () => {
+    const c = model.toCardModel(home());
+    expect(c.window).toBeNull();
+    expect(model.statusBadge(c).label).not.toBe("Inscriptions ouvertes");
+    expect(model.cardAction(c)).toBeNull();
+  });
+
+  it("one badge for every list: draft, live and other statuses", () => {
+    expect(model.tournamentBadge("draft", "closed")).toEqual({ tone: "warning", label: "Brouillon" });
+    expect(model.tournamentBadge("live", "closed")).toEqual({ tone: "live", label: "En cours" });
+    expect(model.tournamentBadge("registration_closed", "closed").label).toBe("Inscriptions closes");
+    expect(model.tournamentBadge("published", "closed").label).toBe("Inscriptions closes");
+  });
+});
+
+describe("dates", () => {
   it("formats the date the French way", () => {
     expect(model.whenLabel("2026-10-24T12:30:00Z")).toBe("sam. 24 oct. · 14 h 30");
   });

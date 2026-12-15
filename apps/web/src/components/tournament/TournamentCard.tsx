@@ -19,12 +19,12 @@ import {
 } from "@/components/catalog/model";
 
 /**
- * Tournament card of the home feed and the catalog. The whole card opens the
- * details page (stretched link); the « S'inscrire » / « Suivre en direct »
- * shortcut sits above it. `nowMs` (catalog rows only) enables the
- * registration state, which needs the current time.
+ * Tournament card of the home feed, the catalog and the club page. The whole
+ * card opens the details page (stretched link); the « S'inscrire » / « Suivre
+ * en direct » shortcut sits above it. `nowMs` (request time, read inside a
+ * <Suspense>) is required: the registration state depends on it.
  */
-export function TournamentCard({ t, nowMs }: { t: HomeCard | CatalogCardRow; nowMs?: number }) {
+export function TournamentCard({ t, nowMs }: { t: HomeCard | CatalogCardRow; nowMs: number }) {
   const m = getMessages();
   const c = toCardModel(t, nowMs);
   const sport = getSport(c.sportSlug);

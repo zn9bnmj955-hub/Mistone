@@ -129,7 +129,7 @@ export type CardModel = {
   activeTeams: number;
   maxTeams: number | null;
   waitlistTeams: number;
-  /** Online registration state; null when unknown (home feed cards). */
+  /** Online registration state; null when the current time is not known. */
   window: RegistrationWindow | null;
 };
 
@@ -152,33 +152,19 @@ export function toCardModel(t: HomeCard | CatalogCardRow, nowMs?: number): CardM
     eligibility: t.eligibility,
     maxTeams: t.max_teams,
   };
-  if (!isCatalogRow(t)) {
-    return { ...common, distanceKm: t.distanceKm ?? null, competitionFormat: null, clubName: t.club?.name ?? null, activeTeams: t.teamCount, waitlistTeams: 0, window: null };
+  const catalog = isCatalogRow(t);
+  const activeTeams = catalog ? t.active_teams : t.teamCount;
+  // Same rule as the details page and the server; null without the current time.
+  const window = nowMs === undefined ? null : registrationWindow({ ...t, waitlist_enabled: t.waitlist_enabled ?? true }, activeTeams, nowMs);
+  if (!catalog) {
+    return { ...common, distanceKm: t.distanceKm ?? null, competitionFormat: null, clubName: t.club?.name ?? null, activeTeams, waitlistTeams: t.waitlistTeams, window };
   }
-  const window =
-    nowMs === undefined
-      ? null
-      : registrationWindow(
-          {
-            status: t.status,
-            registration_mode: t.registration_mode,
-            registration_closes_at: t.registration_closes_at,
-            max_teams: t.max_teams,
-            waitlist_enabled: t.waitlist_enabled ?? true,
-            team_format: t.team_format,
-            eligibility: t.eligibility,
-            category: t.category,
-            config: null,
-          },
-          t.active_teams,
-          nowMs,
-        );
   return {
     ...common,
     distanceKm: t.distance_km,
     competitionFormat: (COMPETITION_FORMATS as readonly string[]).includes(t.format ?? "") ? (t.format as CompetitionFormat) : null,
     clubName: t.club_name,
-    activeTeams: t.active_teams,
+    activeTeams,
     waitlistTeams: t.waitlist_teams,
     window,
   };
@@ -193,7 +179,7 @@ export function placesInfo(c: CardModel): Places {
   const fill = Math.min(1, c.activeTeams / c.maxTeams);
   const vars = { count: c.activeTeams, max: c.maxTeams };
   // Places left only matter while registrations are open.
-  if (c.status !== "published") return { text: fmt(t.teams, vars), fill, full: false };
+  if (c.status !== "published" || c.window === "closed") return { text: fmt(t.teams, vars), fill, full: false };
   const left = c.maxTeams - c.activeTeams;
   if (left > 0) return { text: fmt(left === 1 ? t.placesOne : t.places, { ...vars, left }), fill, full: false };
   const waiting = c.waitlistTeams > 0 ? ` · ${fmt(t.waiting, { count: c.waitlistTeams })}` : "";
@@ -202,12 +188,19 @@ export function placesInfo(c: CardModel): Places {
 
 export type StatusBadge = { tone: "live" | "accent" | "warning" | "neutral"; label: string };
 
-export function statusBadge(c: CardModel): StatusBadge {
+/**
+ * The one status badge of a tournament, wherever it is listed (feed,
+ * catalog, club pages). A published tournament shows its registration window
+ * (computed with the current time), never a bare « Inscriptions ouvertes »:
+ * without the time, it says nothing about registrations.
+ */
+export function tournamentBadge(status: CardModel["status"], window: RegistrationWindow | null): StatusBadge {
   const m = getMessages();
   const t = m.catalogPage.card;
-  if (c.status === "live") return { tone: "live", label: m.status.live };
-  if (c.status !== "published" || c.window === null) return { tone: "neutral", label: m.status[c.status] };
-  switch (c.window) {
+  if (status === "live") return { tone: "live", label: m.status.live };
+  if (status === "draft") return { tone: "warning", label: m.status.draft };
+  if (status !== "published") return { tone: "neutral", label: m.status[status] };
+  switch (window) {
     case "open":
       return { tone: "accent", label: t.windowOpen };
     case "waitlist":
@@ -216,9 +209,15 @@ export function statusBadge(c: CardModel): StatusBadge {
       return { tone: "neutral", label: t.windowFull };
     case "onsite_only":
       return { tone: "neutral", label: t.windowOnsite };
-    default:
+    case "closed":
       return { tone: "neutral", label: t.windowClosed };
+    default:
+      return { tone: "neutral", label: t.windowUnknown };
   }
+}
+
+export function statusBadge(c: CardModel): StatusBadge {
+  return tournamentBadge(c.status, c.window);
 }
 
 export type CardAction = { href: string; label: string; kind: "register" | "live" };

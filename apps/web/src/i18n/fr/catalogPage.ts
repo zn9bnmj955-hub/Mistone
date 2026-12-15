@@ -77,6 +77,8 @@ export const catalogPage = {
     windowFull: "Complet",
     windowClosed: "Inscriptions closes",
     windowOnsite: "Inscriptions sur place",
+    /** Published, registration state not computed (no current time): never claims « ouvertes ». */
+    windowUnknown: "À venir",
     places: "{count} / {max} équipes · {left} places",
     placesOne: "{count} / {max} équipes · 1 place",
     teams: "{count} / {max} équipes",

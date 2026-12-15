@@ -16,6 +16,8 @@ import { buildFeed } from "@/lib/data/feed";
 import { getMyNextMatch, listClubTournaments } from "@/lib/data/tournaments";
 import { parseFeedPrefs } from "@/lib/feed/rank";
 import { formatDay } from "@/lib/format";
+import { registrationWindow } from "@/lib/tournament/registration-rules";
+import { tournamentBadge } from "@/components/catalog/model";
 import { ALL_SPORTS } from "@/lib/prefs";
 import { getDevicePrefs, getFeedSports, getSportFilter, getViewer, type Viewer } from "@/lib/viewer";
 
@@ -30,6 +32,8 @@ const CLUB_ACTIVE = new Set(["live", "check_in", "registration_closed", "publish
 /** Club mode: the club's live and upcoming tournaments with their registration counts, then the feed. */
 async function ClubBlock({ viewer }: { viewer: Viewer }) {
   const m = getMessages();
+  await connection(); // the badge depends on the current time
+  const nowMs = requestTime();
   const t = m.home.clubHome;
   const club = viewer.activeClub!;
   const tournaments = (await listClubTournaments(club.id)).filter((x) => CLUB_ACTIVE.has(x.status));
@@ -49,6 +53,7 @@ async function ClubBlock({ viewer }: { viewer: Viewer }) {
         <ul className="grid gap-2">
           {tournaments.map((x) => {
             const sport = getSport(x.sport_slug);
+            const badge = tournamentBadge(x.status, registrationWindow(x, x.teamCount, nowMs));
             return (
               <li key={x.id}>
                 <Link
@@ -66,7 +71,7 @@ async function ClubBlock({ viewer }: { viewer: Viewer }) {
                         : fmt(m.feed.club.registered, { count: x.teamCount })}
                     </span>
                   </span>
-                  <Badge tone={x.status === "live" ? "live" : x.status === "draft" ? "warning" : "neutral"}>{m.status[x.status]}</Badge>
+                  <Badge tone={badge.tone}>{badge.label}</Badge>
                 </Link>
               </li>
             );

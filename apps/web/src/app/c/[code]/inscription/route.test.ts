@@ -16,7 +16,7 @@ let ip = "1.2.3.4";
 vi.mock("@/lib/tournament/load", () => ({
   loadTournament: async () => ({
     meta: {
-      id: "t1", short_code: "FAN2", name: "Concours fini", status, starts_at: "2026-10-12T12:00:00Z", registration_mode: "online",
+      id: "t1", short_code: "FAN2", name: "Concours fini", status, starts_at: new Date(Date.now() + 30 * 86_400_000).toISOString(), registration_mode: "online",
       registration_closes_at: null, max_teams: null, waitlist_enabled: false, team_format: "doublette", eligibility: "open",
       category: "all", config: {}, name_display: "full", fee_cents: 0, fee_per: "team", club: null, rules_pdf_path: null, purged_at: purgedAt,
     },

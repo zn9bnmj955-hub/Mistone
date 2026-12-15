@@ -70,7 +70,17 @@ export async function getClubRow(clubId: string): Promise<ClubRow | null> {
 
 export type DashboardTournament = Pick<
   Tables<"tournaments">,
-  "id" | "short_code" | "name" | "status" | "sport_slug" | "starts_at" | "max_teams" | "updated_at"
+  | "id"
+  | "short_code"
+  | "name"
+  | "status"
+  | "sport_slug"
+  | "starts_at"
+  | "max_teams"
+  | "updated_at"
+  | "registration_closes_at"
+  | "registration_mode"
+  | "waitlist_enabled"
 > & { activeTeams: number; waitlistTeams: number };
 
 /** Every tournament of the club, drafts included, with live registration counts. */
@@ -78,7 +88,7 @@ export async function listDashboardTournaments(clubId: string): Promise<Dashboar
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("tournaments")
-    .select("id, short_code, name, status, sport_slug, starts_at, max_teams, updated_at, teams (status)")
+    .select("id, short_code, name, status, sport_slug, starts_at, max_teams, updated_at, registration_closes_at, registration_mode, waitlist_enabled, teams (status)")
     .eq("club_id", clubId);
   if (error) throw error;
   return data.map(({ teams, ...t }) => {
@@ -171,7 +181,7 @@ export async function getManagedTournament(id: string) {
   const { data } = await supabase
     .from("tournaments")
     .select(
-      "id, club_id, short_code, name, status, sport_slug, starts_at, address, postcode, city, team_format, max_teams, waitlist_enabled, fee_cents, fee_per, config",
+      "id, club_id, short_code, name, status, sport_slug, starts_at, registration_closes_at, registration_mode, address, postcode, city, team_format, max_teams, waitlist_enabled, fee_cents, fee_per, config",
     )
     .eq("id", id)
     .maybeSingle();
@@ -245,7 +255,7 @@ export async function checkInvitation(token: string, email: string | null, now: 
 // ---------------------------------------------------------------------------
 
 const CARD_COLUMNS =
-  "id, short_code, name, status, sport_slug, starts_at, registration_closes_at, city, lat, lng, team_format, max_teams, fee_cents, fee_per, prize_text, eligibility, teams (status)";
+  "id, short_code, name, status, sport_slug, starts_at, registration_closes_at, registration_mode, waitlist_enabled, city, lat, lng, team_format, max_teams, fee_cents, fee_per, prize_text, eligibility, teams (status)";
 
 export type PublicClub = {
   club: Pick<
@@ -311,11 +321,10 @@ export async function getPublicClub(slug: string): Promise<PublicClub | null> {
   ]);
 
   const toCards = (rows: typeof upcomingRows): TournamentCard[] =>
-    (rows ?? []).map(({ teams, ...t }) => ({
-      ...t,
-      club: { name: club.name, slug: club.slug },
-      teamCount: countTeams(teams).active,
-    }));
+    (rows ?? []).map(({ teams, ...t }) => {
+      const c = countTeams(teams);
+      return { ...t, club: { name: club.name, slug: club.slug }, teamCount: c.active, waitlistTeams: c.waitlist };
+    });
   const { logo_path, ...rest } = club;
   return {
     club: { ...rest, logoUrl: clubLogoUrl(logo_path, club.updated_at) },

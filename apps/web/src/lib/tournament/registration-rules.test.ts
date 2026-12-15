@@ -30,6 +30,17 @@ describe("registration window", () => {
     expect(registrationWindow(meta({ status: "live" }), 0, NOW)).toBe("closed");
     expect(registrationWindow(meta({ registration_mode: "onsite" }), 0, NOW)).toBe("onsite_only");
   });
+  it("is never open once the start time has passed, even without a closing time or with a later one", () => {
+    const past = "2026-10-19T13:00:00Z";
+    expect(registrationWindow({ ...meta({ registration_closes_at: null }), starts_at: past }, 0, NOW)).toBe("closed");
+    expect(registrationWindow({ ...meta({ registration_closes_at: "2026-10-25T00:00:00Z" }), starts_at: past }, 0, NOW)).toBe("closed");
+    // Full with a waiting list, or only on site: closed all the same once started.
+    expect(registrationWindow({ ...meta(), starts_at: past }, 4, NOW)).toBe("closed");
+    expect(registrationWindow({ ...meta({ registration_mode: "onsite" }), starts_at: past }, 0, NOW)).toBe("closed");
+    // Exactly at the closing time: closed.
+    expect(registrationWindow(meta({ registration_closes_at: new Date(NOW).toISOString() }), 0, NOW)).toBe("closed");
+    expect(registrationWindow({ ...meta(), starts_at: "2026-10-24T12:30:00Z" }, 0, NOW)).toBe("open");
+  });
 });
 
 describe("team shape", () => {
