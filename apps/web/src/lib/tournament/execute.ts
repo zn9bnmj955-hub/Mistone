@@ -25,7 +25,31 @@ export type ExecuteResult =
   | { ok: true; version: number; actionId: number; changes: Change[]; duplicate: boolean }
   | { ok: false; error: { code: string; details?: Record<string, string | number> }; status: number };
 
-const MAX_ATTEMPTS = 4;
+/**
+ * Saves that collide (several scores sent at the same moment) are retried after a growing,
+ * randomized wait so they stop colliding again: 8 attempts, waits of 25-50, 50-100, 100-200
+ * then 200-400 ms. Worst case about 2 s of waiting in total, short enough for the scoring
+ * table and for the pages without JavaScript.
+ */
+export const MAX_ATTEMPTS = 8;
+const BASE_DELAY_MS = 50;
+const MAX_DELAY_MS = 400;
+
+/** Wait before the next attempt (`attempt` = number of attempts already failed, from 1). */
+export function retryDelay(attempt: number, random: () => number = Math.random): number {
+  const ceiling = Math.min(MAX_DELAY_MS, BASE_DELAY_MS * 2 ** (attempt - 1));
+  return Math.round(ceiling / 2 + random() * (ceiling / 2));
+}
+
+/** How retries wait; replaced in tests (fake clock, seeded randomness). */
+export interface RetryTiming {
+  sleep: (ms: number) => Promise<void>;
+  random: () => number;
+}
+const realTiming: RetryTiming = {
+  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  random: Math.random,
+};
 
 /** Offline actions keep their own time, within reason. */
 export function actionTime(at: string | undefined): string {
@@ -126,9 +150,12 @@ export async function executeCommand(args: {
   at?: string;
   actor: StaffActor | null;
   source?: ActionSource;
+  timing?: RetryTiming;
 }): Promise<ExecuteResult> {
   const source = args.source ?? "table";
+  const timing = args.timing ?? realTiming;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    if (attempt > 0) await timing.sleep(retryDelay(attempt, timing.random));
     const loaded = await loadTournament(args.code, { secrets: true });
     if (!loaded) return { ok: false, error: { code: "NOT_FOUND" }, status: 404 };
     const now = actionTime(args.at);
@@ -195,9 +222,12 @@ export async function undoAction(args: {
   clientOpId: string;
   actor: StaffActor | null;
   source?: ActionSource;
+  timing?: RetryTiming;
 }): Promise<ExecuteResult> {
   const admin = createAdminClient();
+  const timing = args.timing ?? realTiming;
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+    if (attempt > 0) await timing.sleep(retryDelay(attempt, timing.random));
     const loaded = await loadTournament(args.code, { secrets: true });
     if (!loaded) return { ok: false, error: { code: "NOT_FOUND" }, status: 404 };
     if (isClosed(loaded)) return ARCHIVED;
