@@ -14,3 +14,8 @@ playwright-report
 supabase/.branches
 supabase/.temp
 *.tsbuildinfo
+
+# Sauvegardes de la base (fichiers chiffrés) et clés privées age : jamais dans le dépôt
+*.tar.gz.age
+sauvegarde-*.sql
+cle-sauvegarde-*.txt

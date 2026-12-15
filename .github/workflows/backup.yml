@@ -1,0 +1,54 @@
+# Sauvegarde chiffrée de la base Supabase, chaque semaine (et à la demande).
+# Offre gratuite : GitHub Actions + artefact gardé 90 jours (maximum de l'offre gratuite).
+#
+# Secrets à ajouter par le propriétaire (Settings > Secrets and variables > Actions),
+# voir docs/DEPLOIEMENT.md, « Sauvegarde automatique de la base » :
+#   - SUPABASE_DB_URL        adresse de connexion « Session pooler » de la base (contient le mot de passe) ;
+#   - BACKUP_AGE_PUBLIC_KEY  clé PUBLIQUE age (age1…). La clé privée reste chez le propriétaire.
+# Sans ces deux secrets, le lancement échoue avec un message clair (rien n'est exporté).
+name: Sauvegarde de la base
+
+on:
+  schedule:
+    - cron: "37 2 * * 1" # chaque lundi à 2 h 37 UTC (heure creuse, minute choisie hors des pics)
+  workflow_dispatch: {} # bouton « Run workflow » dans l'onglet Actions
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sauvegarde-base
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      # Même version que le projet (package.json) : le format de l'export ne change pas en douce.
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.120.0
+
+      - name: Outils (age pour le chiffrement, psql)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq age postgresql-client >/dev/null
+
+      - name: Export et chiffrement
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          BACKUP_AGE_PUBLIC_KEY: ${{ secrets.BACKUP_AGE_PUBLIC_KEY }}
+        # Seul le fichier chiffré sort de cette étape ; les fichiers en clair restent dans un
+        # dossier temporaire effacé par le script. Aucun contenu n'est affiché dans le journal.
+        run: bash scripts/db-backup.sh "$RUNNER_TEMP/sauvegarde"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sauvegarde-base-${{ github.run_number }}
+          path: ${{ runner.temp }}/sauvegarde/*.tar.gz.age
+          if-no-files-found: error
+          retention-days: 90
+          compression-level: 0 # déjà compressé et chiffré

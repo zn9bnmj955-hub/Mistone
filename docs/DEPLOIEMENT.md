@@ -217,16 +217,101 @@ Pour les arrêter : `select cron.unschedule('orgasport-tick');`, `select cron.un
 3. Rechargez le site : un lien **Administration** apparaît dans **Profil** (`/admin`) : tarifs, codes promo,
    paiements, concours, assistant, actualités.
 
-## Étape 10 — Avant d'ouvrir au public
+## Étape 10 — La sauvegarde automatique de la base (chaque semaine, gratuite)
+
+L'offre gratuite de Supabase ne propose aucune sauvegarde à télécharger. GitHub s'en charge :
+**chaque lundi entre 3 h et 5 h du matin**, un robot GitHub (« GitHub Actions », gratuit) exporte toute la base
+(comptes, clubs, concours, paiements, réglages), **chiffre** le fichier et le range dans l'onglet **Actions** du
+dépôt, où il reste **90 jours** (le maximum de l'offre gratuite).
+
+Le chiffrement utilise une paire de clés **age** : la clé **publique** (qui sert seulement à fermer le coffre) va
+sur GitHub ; la clé **privée** (la seule qui l'ouvre) reste chez vous. Même si quelqu'un récupérait une sauvegarde
+sur GitHub, il ne pourrait rien en lire.
+
+> ⚠️ Tant que les deux secrets ci-dessous ne sont pas ajoutés, la sauvegarde **ne peut pas tourner** : chaque
+> lancement s'arrête en rouge avec le message « Secret SUPABASE_DB_URL manquant » (rien n'est exporté).
+
+### À faire par vous (une seule fois, 15 minutes)
+
+1. **Créer vos clés.** Installez l'outil `age` sur votre ordinateur
+   (Mac : `brew install age` ; Windows : téléchargez `age-…-windows-amd64.zip` sur
+   [github.com/FiloSottile/age/releases](https://github.com/FiloSottile/age/releases) ; Linux : `sudo apt install age`),
+   puis dans un terminal :
+   ```bash
+   age-keygen -o cle-sauvegarde-orgasport.txt
+   ```
+   L'écran affiche `Public key: age1…` : c'est la **clé publique**, copiez-la.
+   Le fichier `cle-sauvegarde-orgasport.txt` contient la **clé privée** (ligne `AGE-SECRET-KEY-…`) :
+   rangez-le dans votre gestionnaire de mots de passe **et** sur une clé USB. Ne l'envoyez jamais sur GitHub,
+   ni par email. **Si vous la perdez, aucune sauvegarde ne pourra plus être ouverte.**
+2. **Récupérer l'adresse de la base.** Supabase > bouton **Connect** (en haut) > **Session pooler** :
+   copiez l'adresse qui commence par `postgresql://postgres.` et remplacez `[YOUR-PASSWORD]` par le mot de passe
+   de la base (noté à l'étape 1). Prenez bien **Session pooler** : la connexion « Direct » n'est pas joignable
+   depuis GitHub sur l'offre gratuite.
+3. **Ajouter les 2 secrets sur GitHub.** Sur la page du dépôt : **Settings > Secrets and variables > Actions >
+   New repository secret**, deux fois :
+
+   | Nom du secret | Valeur |
+   |---|---|
+   | `SUPABASE_DB_URL` | l'adresse de l'étape 2 (avec le mot de passe) |
+   | `BACKUP_AGE_PUBLIC_KEY` | la clé publique `age1…` de l'étape 1 (**jamais** la clé privée) |
+
+4. **Faire un essai.** Onglet **Actions** > **Sauvegarde de la base** > **Run workflow**. Au bout de 2 à 3 minutes,
+   la ligne devient verte ; en bas de la page du lancement, **Artifacts** contient `sauvegarde-base-…`
+   (un fichier `orgasport-AAAA-MM-JJ-HHMM.tar.gz.age`, chiffré).
+
+### Bon à savoir
+
+- Le lancement automatique du lundi ne fonctionne que lorsque le fichier `.github/workflows/backup.yml` est sur la
+  **branche principale** du dépôt.
+- 90 jours, c'est court : **une fois par mois**, téléchargez la dernière sauvegarde et gardez-la ailleurs
+  (disque, Google Drive…) : elle est chiffrée, vous pouvez la stocker où vous voulez.
+- Dépôt **public** : GitHub met en pause les tâches planifiées après 60 jours sans aucune activité sur le dépôt
+  (un email vous prévient) ; un clic sur **Enable workflow** dans l'onglet Actions les relance.
+- Ce que la sauvegarde **ne contient pas** : les images envoyées (logos des clubs, photos : seule leur fiche est
+  dans la base, les clubs devront les renvoyer), les réglages du tableau de bord Supabase (emails de connexion,
+  adresses de redirection) et les tâches automatiques de l'étape 8 (et leurs secrets) : ils se refont à la main.
+- Le mot de passe de la base change ? Mettez à jour le secret `SUPABASE_DB_URL`.
+
+### Restaurer une sauvegarde (en cas de malheur)
+
+On restaure dans un projet Supabase **neuf et vide** : la restauration recrée tout, elle ne se mélange pas avec
+des données existantes. Elle se fait en un seul bloc : si une erreur survient, la base cible n'est pas modifiée.
+Il faut `age` et `psql` sur l'ordinateur (Mac : `brew install age libpq` ; Windows : utilisez WSL, puis
+`sudo apt install age postgresql-client`). Si ces mots ne vous parlent pas, confiez cette partie à un développeur
+avec le fichier, la clé privée et ce paragraphe.
+
+1. GitHub > **Actions** > **Sauvegarde de la base** > le lancement voulu > **Artifacts** : téléchargez le `.zip`,
+   puis décompressez-le (vous obtenez `orgasport-….tar.gz.age`).
+2. Supabase : **New project** (étape 1, point 1 seulement : **ne lancez ni** `db push` **ni** `reference.sql`).
+   Copiez son adresse **Session pooler** (bouton **Connect**, avec le mot de passe).
+3. Dans le dossier du projet :
+   ```bash
+   bash scripts/db-restore.sh orgasport-AAAA-MM-JJ-HHMM.tar.gz.age cle-sauvegarde-orgasport.txt "ADRESSE_DU_NOUVEAU_PROJET"
+   ```
+   → `Restauration terminée.`
+4. Rebranchez le site sur le nouveau projet : dans Netlify, remplacez l'adresse et les clés Supabase (étape 3),
+   refaites les emails de connexion (étape 2) et les tâches automatiques (étape 8), puis redéployez.
+   Les mises à jour suivantes continuent normalement (`npx supabase link` vers le nouveau projet, puis
+   `npx supabase db push` : l'historique des migrations fait partie de la sauvegarde).
+
+Pour le développeur : `scripts/db-backup.sh` (utilisé par le robot) exporte avec `supabase db dump` les rôles, la
+structure, les données et l'historique des migrations, plus ce que nos migrations ont ajouté dans les schémas
+gérés par Supabase (déclencheurs sur `auth.users`, règle d'écoute du direct sur `realtime.messages`), que
+`supabase db dump` oublie. Pour un essai complet en local, démarrez une 2ᵉ pile Supabase vide (copie de
+`supabase/config.toml` avec un autre `project_id` et d'autres ports, sans migrations), sauvegardez la base locale
+(`SUPABASE_DB_URL=postgresql://postgres:postgres@127.0.0.1:54322/postgres`), restaurez dans la 2ᵉ pile, comparez
+quelques comptes de lignes, puis `supabase stop --no-backup` sur la 2ᵉ pile.
+
+## Étape 11 — Avant d'ouvrir au public
 
 - [ ] Pages légales rédigées (mentions légales, CGV, confidentialité, cookies) : elles existent,
       vides, dans la table `legal_pages` (à faire relire par un professionnel).
 - [ ] Un concours de test créé, payé (mode test), joué depuis la table de marque et un téléphone.
 - [ ] Notification reçue sur un téléphone (Android et iPhone ajouté à l'écran d'accueil).
 - [ ] Stripe passé en mode live.
-- [ ] Sauvegardes : l'offre gratuite de Supabase n'en propose pas au téléchargement (l'offre Pro,
-      payante, en fait une par jour). Pour démarrer, faites un export chaque semaine :
-      `npx supabase db dump --linked -f sauvegarde-AAAA-MM-JJ.sql` (fichier à garder hors du dépôt).
+- [ ] Sauvegarde automatique (étape 10) : les 2 secrets ajoutés sur GitHub, un lancement manuel vert, et la clé
+      privée rangée à deux endroits.
 - [ ] Facturation Netlify : l'offre gratuite fonctionne avec des « crédits » mensuels ; le site
       est mis en pause s'ils sont épuisés. Surveillez **Usage** les premières semaines et
       passez à l'offre payante si besoin.
