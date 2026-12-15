@@ -27,7 +27,7 @@ Déjà corrigés, donc retirés de la liste : constats 1 à 5, 8, 12 à 14, 26 �
 
 ## 2. Fondations (cœur fiable et tests des fonctions critiques)
 
-- [ ] 16. Vérification automatique en continu : un GitHub Actions gratuit qui lance lint, typecheck et `pnpm -r test` à chaque envoi (constat 50). Fichier : .github/workflows/ci.yml. Vérifier : le contrôle est vert sur la branche `perfectionnement`.
+- [x] 16. Vérification automatique en continu : un GitHub Actions gratuit qui lance lint, typecheck et `pnpm -r test` à chaque envoi (constat 50). Fichier : .github/workflows/ci.yml. Vérifier : le contrôle est vert sur la branche `perfectionnement`.
 - [ ] 17. Contrôle des variables obligatoires au démarrage en production : un message clair si STAFF_SESSION_SECRET, CRON_SECRET, SUPABASE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, NEXT_PUBLIC_SITE_URL ou TURNSTILE_SECRET_KEY manque. Fichiers : apps/web/src/instrumentation.ts (nouveau), lib/env.ts. Vérifier : test unitaire de la fonction de contrôle (liste des variables manquantes).
 - [ ] 18. Journal des erreurs en production : `onRequestError` écrit une ligne structurée (route, code du concours, empreinte) dans les journaux Netlify, sans aucune donnée personnelle. Fichier : apps/web/src/instrumentation.ts. Vérifier : une erreur provoquée en local produit une seule ligne lisible.
 - [ ] 19. Pages d'erreur en français : `not-found.tsx`, `error.tsx` et `global-error.tsx`. Aujourd'hui, ce sont les pages anglaises par défaut de Next.js. Fichiers : apps/web/src/app/not-found.tsx, error.tsx, global-error.tsx, i18n/fr.ts. Vérifier : `curl /nexistepas` renvoie un 404 en français avec un lien vers l'accueil.

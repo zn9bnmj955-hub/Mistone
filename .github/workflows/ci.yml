@@ -1,0 +1,60 @@
+# Vérification automatique à chaque envoi de code (constat 50 de docs/AUDIT.md).
+# Offre gratuite : GitHub Actions, un seul job de quelques minutes, aucun secret.
+#
+# Ce qui est vérifié : lint, typecheck et tests unitaires (`pnpm -r test`).
+# Ce qui n'est PAS lancé ici (trop lourd pour les minutes gratuites, besoin de Supabase/Docker) :
+# `pnpm test:db` et `pnpm test:e2e`, à lancer en local avant chaque lot (voir CLAUDE.md).
+# Les tests unitaires qui ont besoin de la base locale (ex. seed-load) se sautent d'eux-mêmes
+# quand elle ne répond pas.
+name: Vérification
+
+on:
+  push: # toutes les branches
+  pull_request:
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+# Un nouvel envoi sur la même branche annule la vérification précédente (économise les minutes).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verifier:
+    name: Lint, typecheck et tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CI: "true"
+      NEXT_TELEMETRY_DISABLED: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      # Version de pnpm lue dans package.json (champ packageManager).
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Installation (exactement le pnpm-lock.yaml)
+        run: pnpm install --frozen-lockfile
+
+      # Le CSS des pages terrain est généré puis gardé dans le dépôt : on vérifie qu'il est à jour.
+      - name: CSS des pages terrain à jour
+        run: |
+          pnpm --filter @orgasport/web css:terrain
+          git diff --exit-code -- apps/web/src/terrain/styles.generated.ts \
+            || { echo "::error::styles.generated.ts n'est pas à jour : lancez « pnpm --filter @orgasport/web css:terrain » et ajoutez le fichier."; exit 1; }
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Tests unitaires
+        run: pnpm -r test
