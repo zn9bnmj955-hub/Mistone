@@ -11,7 +11,7 @@ const TAGS = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"];
 
 type Who = "guest" | "joueur" | "club" | "admin" | "pin";
 const PAGES: Record<Who, string[]> = {
-  guest: ["/", "/decouvrir", "/concours", "/concours/GP3M", "/connexion", "/inscription/joueur", "/tirage", "/c/7KQ2", "/c/7KQ2?equipe=1", "/c/7KQ2/affiche"],
+  guest: ["/", "/decouvrir", "/concours", "/concours/GP3M", "/connexion", "/inscription/joueur", "/tirage", "/c/7KQ2", "/c/7KQ2?equipe=1", "/c/7KQ2/affiche", "/nexistepas"],
   joueur: ["/accueil", "/profil", "/assistant"],
   club: ["/club", "/club/concours/nouveau"],
   admin: ["/admin"],

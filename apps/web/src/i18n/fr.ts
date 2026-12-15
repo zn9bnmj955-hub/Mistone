@@ -14,6 +14,7 @@ import { a11y } from "./fr/a11y";
 import { adminAssistant } from "./fr/adminAssistant";
 import { pinHelp } from "./fr/pinHelp";
 import { teamsPage } from "./fr/teamsPage";
+import { errorPages } from "./fr/errorPages";
 
 /**
  * French interface texts. Every visible string goes through this file so a
@@ -750,6 +751,7 @@ export const fr = {
   teamsPage,
   landing3d,
   a11y,
+  errorPages,
 };
 
 export type Messages = typeof fr;
