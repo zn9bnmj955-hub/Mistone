@@ -77,6 +77,26 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"auto_draw_attempts": {
+                  Row: {
+                    "failed_version": number,"failures": number,"last_error": string | null,"last_failed_at": string,"tournament_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "failed_version": number,"failures"?: number,"last_error"?: string | null,"last_failed_at"?: string,"tournament_id": string
+                  }
+                  Update: {
+                    "failed_version"?: number,"failures"?: number,"last_error"?: string | null,"last_failed_at"?: string,"tournament_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "auto_draw_attempts_tournament_id_fkey"
+      columns: ["tournament_id"]
+isOneToOne: true
+      referencedRelation: "tournaments"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"club_invitations": {
                   Row: {
                     "accepted_at": string | null,"accepted_by": string | null,"club_id": string,"created_at": string,"email": string,"expires_at": string,"id": string,"invited_by": string | null,"role": Database["public"]['Enums']["club_role"],"token_hash": string
@@ -827,6 +847,11 @@ isOneToOne: false
 "distance_km":
 { Args: { "lat1": number,"lat2": number,"lng1": number,"lng2": number }; Returns: number
                            },
+"due_auto_draws":
+{ Args: { "p_code"?: string,"p_limit"?: number }; Returns: {
+              "id": string,"short_code": string,"state_version": number
+            }[]
+                           },
 "generate_short_code":
 { Args: { "len"?: number }; Returns: string
                            },
@@ -861,6 +886,9 @@ isOneToOne: false
                            },
 "rate_limit_exceeded":
 { Args: { "p_key": string,"p_max": number,"p_window_seconds": number }; Returns: boolean
+                           },
+"record_auto_draw_failure":
+{ Args: { "p_error": string,"p_tournament": string,"p_version": number }; Returns: undefined
                            },
 "refund_rate_limit":
 { Args: { "p_key": string }; Returns: undefined

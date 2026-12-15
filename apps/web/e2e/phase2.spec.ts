@@ -271,22 +271,48 @@ test("the last draw viewed stays readable without network", async ({ page, conte
 
 test("automatic draw at the scheduled time", async ({ request }) => {
   const headers = { apikey: SECRET, authorization: `Bearer ${SECRET}`, "content-type": "application/json" };
-  const t = await request.get(`${SUPABASE}/rest/v1/tournaments?short_code=eq.PQ8P&select=id,config`, { headers });
-  const [row] = (await t.json()) as { id: string; config: Record<string, unknown> }[];
+  const t = await request.get(`${SUPABASE}/rest/v1/tournaments?short_code=eq.PQ8P&select=id,club_id,config`, { headers });
+  const [row] = (await t.json()) as { id: string; club_id: string; config: Record<string, unknown> }[];
   await request.patch(`${SUPABASE}/rest/v1/tournaments?id=eq.${row!.id}`, {
     headers,
     data: { config: { ...row!.config, autoDrawAt: new Date(Date.now() - 60_000).toISOString() } },
   });
-  const denied = await request.get("/api/cron/tick");
-  expect(denied.status()).toBe(401);
-  const tick = await request.get("/api/cron/tick", { headers: { authorization: CRON } });
-  expect(((await tick.json()) as { drawn: string[] }).drawn).toContain("PQ8P");
-  const page = await request.get("/c/PQ8P");
-  const html = await page.text();
-  expect(html).toContain("Poules · partie 1");
-  // A second tick does nothing more.
-  const again = await request.get("/api/cron/tick", { headers: { authorization: CRON } });
-  expect(((await again.json()) as { drawn: string[] }).drawn).toEqual([]);
+  // Constat 43: 21 abandoned tournaments (no team), due earlier, must not block PQ8P.
+  const created = await request.post(`${SUPABASE}/rest/v1/tournaments?select=id`, {
+    headers: { ...headers, prefer: "return=representation" },
+    data: Array.from({ length: 21 }, (_, i) => ({
+      club_id: row!.club_id,
+      sport_slug: "petanque",
+      name: `Abandonné e2e ${i + 1}`,
+      status: "registration_closed",
+      config: { ...row!.config, autoDrawAt: new Date(Date.now() - 3_600_000 + i * 1000).toISOString() },
+    })),
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const empties = ((await created.json()) as { id: string }[]).map((e) => e.id);
+  try {
+    const denied = await request.get("/api/cron/tick");
+    expect(denied.status()).toBe(401);
+    const drawn: string[] = [];
+    for (let i = 0; i < 2 && !drawn.includes("PQ8P"); i++) {
+      const tick = await request.get("/api/cron/tick", { headers: { authorization: CRON } });
+      drawn.push(...((await tick.json()) as { drawn: string[] }).drawn);
+    }
+    expect(drawn).toContain("PQ8P");
+    const page = await request.get("/c/PQ8P");
+    const html = await page.text();
+    expect(html).toContain("Poules · partie 1");
+    // The failures are remembered: a further tick retries none of them.
+    const attempts = await request.get(`${SUPABASE}/rest/v1/auto_draw_attempts?tournament_id=in.(${empties.join(",")})&select=failures`, { headers });
+    const rows = (await attempts.json()) as { failures: number }[];
+    expect(rows).toHaveLength(21);
+    const again = await request.get("/api/cron/tick", { headers: { authorization: CRON } });
+    expect(((await again.json()) as { drawn: string[] }).drawn).toEqual([]);
+    const after = (await (await request.get(`${SUPABASE}/rest/v1/auto_draw_attempts?tournament_id=in.(${empties.join(",")})&select=failures`, { headers })).json()) as { failures: number }[];
+    expect(after.map((r) => r.failures)).toEqual(rows.map((r) => r.failures));
+  } finally {
+    await request.delete(`${SUPABASE}/rest/v1/tournaments?id=in.(${empties.join(",")})`, { headers });
+  }
 });
 
 test("table de marque sur téléphone : au pointage, le nom des équipes reste lisible", async ({ page }) => {

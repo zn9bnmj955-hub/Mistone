@@ -1,7 +1,7 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { isShortCode, normalizeShortCode } from "@orgasport/engine";
 import { getMessages } from "@/i18n";
-import { processDueDraws } from "@/lib/tournament/auto-draw";
+import { safetyNetDraw } from "@/lib/tournament/auto-draw";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { loadTournament } from "@/lib/tournament/load";
 import { createVersionedCache } from "@/lib/tournament/versioned-cache";
@@ -92,10 +92,11 @@ export async function GET(request: NextRequest, { params }: Ctx) {
     { fragment: sp.has("fragment"), standalone: saved, origin: request.nextUrl.origin },
   );
 
-  // Safety net for automatic draws if the scheduler is late.
+  // Safety net for automatic draws if the scheduler is late: after the response,
+  // more than 90 s late, at most once a minute per tournament (safetyNetDraw).
   const autoAt = loaded.state.tournament.config.autoDrawAt;
-  if (autoAt && Date.parse(autoAt) <= Date.now() && Object.keys(loaded.state.rounds).length === 0) {
-    after(() => processDueDraws(code));
+  if (autoAt && Object.keys(loaded.state.rounds).length === 0) {
+    after(() => safetyNetDraw(code, autoAt));
   }
   if (saved) {
     const file = `orgasport-${code}${view === "tirage" ? "" : `-${view}`}.html`;

@@ -825,5 +825,82 @@ exception when insufficient_privilege then null;
 end $$;
 select pg_temp.reset();
 
+-- Automatic draw (constat 43): 21 tournaments without teams that failed do not
+-- hide the 22nd; a failed one comes back when it changes or after its delay;
+-- the attempts are server only.
+do $$
+declare
+  club uuid;
+  empties uuid[] := '{}';
+  t uuid; last uuid;
+  i int;
+  ids uuid[];
+begin
+  select club_id into club from public.tournaments where short_code = 'GP3M';
+  for i in 1..21 loop
+    insert into public.tournaments (club_id, sport_slug, name, status, config)
+      values (club, 'petanque', 'Auto vide ' || i, 'published',
+              jsonb_build_object('autoDrawAt', format('2000-01-01T00:%s:00.000Z', lpad(i::text, 2, '0'))))
+      returning id into t;
+    empties := empties || t;
+  end loop;
+  insert into public.tournaments (club_id, sport_slug, name, status, config)
+    values (club, 'petanque', 'Auto 22e', 'published', '{"autoDrawAt": "2000-01-02T00:00:00.000Z"}')
+    returning id into last;
+  -- Never tried: by draw time, the 22nd is beyond a batch of 20.
+  select array_agg(id) into ids from public.due_auto_draws(null, 20);
+  if ids[1] <> empties[1] or last = any(ids) then raise exception 'auto draw: not sorted by draw time'; end if;
+  foreach t in array empties loop
+    perform public.record_auto_draw_failure(t, 0, 'NOT_ENOUGH_TEAMS');
+  end loop;
+  select array_agg(id) into ids from public.due_auto_draws(null, 20);
+  if ids is null or ids[1] <> last then raise exception 'auto draw: 21 failed tournaments hide the 22nd'; end if;
+  if ids && empties then raise exception 'auto draw: a failed tournament is retried at once'; end if;
+  -- A registration (state_version moves) makes it due again, placed after the never-tried ones.
+  update public.tournaments set state_version = 1 where id = empties[3];
+  select array_agg(id) into ids from public.due_auto_draws(null, 20);
+  if not empties[3] = any(ids) or ids[1] <> last then raise exception 'auto draw: a changed tournament is not retried'; end if;
+  -- Without change: retried after 5 minutes, then 10 minutes after a second failure.
+  update public.auto_draw_attempts set last_failed_at = now() - interval '6 minutes' where tournament_id = empties[5];
+  if not exists (select 1 from public.due_auto_draws(null, 50) where id = empties[5]) then
+    raise exception 'auto draw: a failed tournament is never retried';
+  end if;
+  perform public.record_auto_draw_failure(empties[5], 0, 'NOT_ENOUGH_TEAMS');
+  update public.auto_draw_attempts set last_failed_at = now() - interval '6 minutes' where tournament_id = empties[5];
+  if exists (select 1 from public.due_auto_draws(null, 50) where id = empties[5]) then
+    raise exception 'auto draw: the retry delay does not grow';
+  end if;
+  if (select failures from public.auto_draw_attempts where tournament_id = empties[5]) <> 2 then
+    raise exception 'auto draw: failures are not counted';
+  end if;
+  -- A drawn tournament (it has rounds) is never due.
+  insert into public.rounds (tournament_id, bracket, phase, number) values (last, 'main', 'elimination', 1);
+  if exists (select 1 from public.due_auto_draws(null, 50) where id = last) then raise exception 'auto draw: drawn tournament still due'; end if;
+end $$;
+select pg_temp.as_anon();
+do $$ begin
+  if (select count(*) from public.auto_draw_attempts) <> 0 then raise exception 'anon reads auto draw attempts'; end if;
+  raise exception 'anon read auto draw attempts without error';
+exception when insufficient_privilege then null;
+end $$;
+do $$ begin
+  perform public.due_auto_draws(null, 20);
+  raise exception 'anon listed due automatic draws';
+exception when insufficient_privilege then null;
+end $$;
+select pg_temp.reset();
+select pg_temp.as_user('club@demo.orgasport.fr');
+do $$ begin
+  perform public.record_auto_draw_failure(gen_random_uuid(), 0, 'x');
+  raise exception 'a signed-in user recorded an auto draw failure';
+exception when insufficient_privilege then null;
+end $$;
+do $$ begin
+  perform 1 from public.auto_draw_attempts;
+  raise exception 'a signed-in user read auto draw attempts';
+exception when insufficient_privilege then null;
+end $$;
+select pg_temp.reset();
+
 \echo 'RLS checks passed'
 rollback;
