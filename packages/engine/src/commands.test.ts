@@ -447,3 +447,19 @@ describe("helpers used by the tests", () => {
     expect(findMatchOf(s, "team-001")).toBeDefined();
   });
 });
+
+describe("captains' flags (audit 38)", () => {
+  it("a dispute is never replaced by « score sent »: only the table settles it", () => {
+    let s = makeState({ teams: 4, config: noConsolation });
+    s = exec(s, { type: "round.draw", bracket: "main", seed: "x" });
+    const m = r1Matches(s)[0]!;
+    s = exec(s, { type: "match.setFlag", matchId: m.id, flag: "score_submitted" });
+    expect(s.matches[m.id]!.status).toBe("score_submitted");
+    s = exec(s, { type: "match.setFlag", matchId: m.id, flag: "disputed" });
+    const res = applyCommand(s, { type: "match.setFlag", matchId: m.id, flag: "score_submitted" }, { now: "2026-06-01T10:00:00.000Z", newId: createIdGenerator("op"), seed: "op" });
+    expect(res.changes).toEqual([]);
+    expect(res.state.matches[m.id]!.status).toBe("disputed");
+    s = exec(s, { type: "match.setFlag", matchId: m.id, flag: "clear" });
+    expect(s.matches[m.id]!.status).not.toBe("disputed");
+  });
+});

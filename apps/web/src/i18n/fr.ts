@@ -427,6 +427,8 @@ export const fr = {
       disputed: "L'adversaire a saisi un autre score : la table de marque va vérifier.",
       badCode: "Code équipe incorrect.",
       invalid: "Score impossible pour ce sport.",
+      busy: "Serveur occupé : votre score n'est pas encore enregistré. Réessayez dans un instant.",
+      review: "Les deux capitaines sont d'accord, mais ce score doit être validé par la table de marque.",
       notPlayable: "Ce match ne peut pas recevoir de score maintenant.",
       limited: "Trop d'essais. Réessayez dans quelques minutes.",
       teamLocked: "Trop de codes faux pour cette équipe : la saisie est bloquée 15 minutes au plus. Donnez votre score à la table de marque.",

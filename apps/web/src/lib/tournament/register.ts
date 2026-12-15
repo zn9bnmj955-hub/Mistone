@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { Change } from "@orgasport/engine";
+import { uuidFrom } from "./op-id";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { executeCommand, undoAction } from "./execute";
 import { loadTournament, type LoadedTournament } from "./load";
@@ -26,12 +27,6 @@ export function isFormToken(token: string | null | undefined): token is string {
   return typeof token === "string" && FORM_TOKEN.test(token);
 }
 
-/** A stable uuid derived from a text (layout of a v4 uuid, because `client_op_id` is a uuid). */
-function uuidFrom(text: string): string {
-  const h = createHash("sha256").update(text).digest("hex");
-  const variant = ((parseInt(h[16]!, 16) & 3) | 8).toString(16);
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-4${h.slice(13, 16)}-${variant}${h.slice(17, 20)}-${h.slice(20, 32)}`;
-}
 
 /**
  * Operation id of a registration, derived from the form token and the tournament:

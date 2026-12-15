@@ -227,6 +227,27 @@ test("captains enter the score, the opponent confirms", async ({ page, request }
   const after = await staffState(request);
   expect(after.state.matches[match.id]!.status).toBe("done");
 
+  // Audit 38: both captains send the same score at the same time = one score, both told « validé ».
+  const other = Object.values(after.state.matches).find((m) => m.id !== match.id && ["playing", "ready"].includes(m.status) && m.sideA.length && m.sideB.length)!;
+  const post = (teamId: string, us: number, them: number) =>
+    request.post("/c/7KQ2/score", {
+      form: { equipe: String(after.state.teams[teamId]!.number), us: String(us), them: String(them), code: after.state.teamSecrets[teamId]!.code },
+      maxRedirects: 0,
+    });
+  const [ra, rb] = await Promise.all([post(other.sideA[0]!, 13, 9), post(other.sideB[0]!, 9, 13)]);
+  const msgs = [ra, rb].map((r) => new URL(r.headers()["location"]!).searchParams.get("msg"));
+  // Either both saw each other (one operation, applied once), or one went first.
+  expect(msgs.sort()).toEqual(expect.arrayContaining(["validated"]));
+  const actions = await request.get(`${SUPABASE}/rest/v1/tournament_actions?tournament_id=eq.${row!.id}&type=eq.match.score&payload->>matchId=eq.${other.id}&select=id`, {
+    headers: { apikey: SECRET, authorization: `Bearer ${SECRET}` },
+  });
+  expect(await actions.json()).toHaveLength(1);
+  expect((await staffState(request)).state.matches[other.id]!.status).toBe("done");
+
+  // Server busy (409): the captain is asked to try again, not told the score is impossible.
+  await page.goto(`/c/7KQ2?equipe=${na}&msg=busy`);
+  await expect(page.getByText("Réessayez dans un instant")).toBeVisible();
+
   await request.patch(`${SUPABASE}/rest/v1/tournaments?id=eq.${row!.id}`, {
     headers: { apikey: SECRET, authorization: `Bearer ${SECRET}`, "content-type": "application/json" },
     data: { config: row!.config },

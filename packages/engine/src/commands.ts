@@ -463,6 +463,9 @@ function run(tx: Transaction, cmd: Command, ctx: DrawContext): void {
     case "match.setFlag": {
       const m = requireMatch(tx, cmd.matchId);
       if (!PLAYABLE.has(m.status)) fail("MATCH_NOT_PLAYABLE", { match: m.position });
+      // A dispute is settled by the scoring table ("clear" or a score), never hidden by a new
+      // "score sent" (a captain's entry that crossed the other one): nothing changes.
+      if (cmd.flag === "score_submitted" && m.status === "disputed") return;
       tx.update("match", m.id, { status: cmd.flag === "clear" ? (m.venueId ? "ready" : "waiting_venue") : cmd.flag });
       return;
     }

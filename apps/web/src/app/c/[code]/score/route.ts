@@ -1,6 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { EngineError, resolveScore } from "@orgasport/engine";
 import { createAdminClient } from "@/lib/supabase/admin";
+import { captainScoreOpId } from "@/lib/tournament/captain-score";
 import { executeCommand } from "@/lib/tournament/execute";
 import { clientIp, rateLimit, refundRateLimit } from "@/lib/tournament/http";
 import { loadTournament } from "@/lib/tournament/load";
@@ -64,31 +65,53 @@ export async function POST(request: NextRequest, { params }: Ctx) {
   }
 
   const admin = createAdminClient();
-  await admin.from("score_submissions").insert({ match_id: info.match.id, submitted_by_team: team.id, side: info.side, score_a: scoreA, score_b: scoreB });
-  const { data: others } = await admin
-    .from("score_submissions")
-    .select("id, side, score_a, score_b")
-    .eq("match_id", info.match.id)
-    .eq("status", "pending")
-    .neq("side", info.side)
-    .order("created_at", { ascending: false })
-    .limit(1);
-  const other = others?.[0];
-  const opId = crypto.randomUUID();
-  let msg = "sent";
-  if (other && other.score_a === scoreA && other.score_b === scoreB) {
-    const res = await executeCommand({ code, command: { type: "match.score", matchId: info.match.id, scoreA, scoreB }, clientOpId: opId, actor: null, source: "captain" });
-    if (res.ok) {
-      await admin.from("score_submissions").update({ status: "confirmed", confirmed_at: new Date().toISOString() }).eq("match_id", info.match.id).eq("status", "pending");
-      msg = "validated";
-    } else msg = "invalid";
-  } else if (other) {
-    await executeCommand({ code, command: { type: "match.setFlag", matchId: info.match.id, flag: "disputed" }, clientOpId: opId, actor: null, source: "captain" });
-    await admin.from("score_submissions").update({ status: "disputed" }).eq("match_id", info.match.id).eq("status", "pending");
-    msg = "disputed";
-  } else {
-    await executeCommand({ code, command: { type: "match.setFlag", matchId: info.match.id, flag: "score_submitted" }, clientOpId: opId, actor: null, source: "captain" });
-  }
+  const entry = { match_id: info.match.id, submitted_by_team: team.id, side: info.side, score_a: scoreA, score_b: scoreB };
+  const msg = await (async (): Promise<string> => {
+    // A dispute is settled by the scoring table only: a new entry is kept for it, nothing else.
+    if (info.match.status === "disputed") {
+      await admin.from("score_submissions").insert({ ...entry, status: "disputed" });
+      return "disputed";
+    }
+    const { data: mine } = await admin.from("score_submissions").insert(entry).select("id").single();
+    if (!mine) return "busy";
+    const { data: others } = await admin
+      .from("score_submissions")
+      .select("id, side, score_a, score_b")
+      .eq("match_id", info.match.id)
+      .eq("status", "pending")
+      .neq("side", info.side)
+      .order("created_at", { ascending: false })
+      .limit(1);
+    const other = others?.[0];
+    const flag = (f: "score_submitted" | "disputed") =>
+      executeCommand({ code, command: { type: "match.setFlag", matchId: info.match.id, flag: f }, clientOpId: crypto.randomUUID(), actor: null, source: "captain" });
+
+    if (other && other.score_a === scoreA && other.score_b === scoreB) {
+      // Same operation for both captains: two identical entries at once give one score.
+      const opId = captainScoreOpId(info.match.id, scoreA, scoreB, [mine.id, other.id]);
+      const res = await executeCommand({ code, command: { type: "match.score", matchId: info.match.id, scoreA, scoreB }, clientOpId: opId, actor: null, source: "captain" });
+      if (res.ok) {
+        await admin.from("score_submissions").update({ status: "confirmed", confirmed_at: new Date().toISOString() }).eq("match_id", info.match.id).eq("status", "pending");
+        return "validated";
+      }
+      if (res.status === 409) return "busy";
+      // Refused by the engine (a draw in a knockout match...): the scoring table must see it.
+      const flagged = await flag("disputed");
+      if (!flagged.ok) return flagged.status === 409 ? "busy" : "notPlayable";
+      await admin.from("score_submissions").update({ status: "disputed" }).eq("match_id", info.match.id).eq("status", "pending");
+      return "review";
+    }
+    if (other) {
+      const flagged = await flag("disputed");
+      if (!flagged.ok) return flagged.status === 409 ? "busy" : "notPlayable";
+      await admin.from("score_submissions").update({ status: "disputed" }).eq("match_id", info.match.id).eq("status", "pending");
+      return "disputed";
+    }
+    // The engine never turns a dispute into « score sent » (an entry that crossed the other one).
+    const flagged = await flag("score_submitted");
+    if (!flagged.ok) return flagged.status === 409 ? "busy" : "notPlayable";
+    return "sent";
+  })();
   const res = back(msg);
   res.cookies.set(teamCodeCookie(code, teamNumber), typed, { httpOnly: true, sameSite: "lax", path: `/c/${code}`, maxAge: 60 * 60 * 24 });
   return res;
