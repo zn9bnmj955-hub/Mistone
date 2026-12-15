@@ -26,10 +26,15 @@ test.describe("catalog and registration", () => {
 
     await page.getByRole("link", { name: /S'inscrire/ }).first().click();
     await page.waitForURL(`**/c/${code}/inscription`);
-    await page.locator('input[name="p0_prenom"]').fill("Léa");
-    await page.locator('input[name="p0_nom"]').fill(last);
-    await page.locator('input[name="p1_prenom"]').fill("Paul");
-    await page.locator('input[name="p1_nom"]').fill(last);
+    // The first open tournament may be a doublette or a triplette (depends on
+    // the date): fill every player the form requires.
+    const firstNames = ["Léa", "Paul", "Rémi", "Inès"];
+    const required = await page.locator('input[name$="_prenom"][required]').count();
+    expect(required).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < required; i++) {
+      await page.locator(`input[name="p${i}_prenom"]`).fill(firstNames[i]!);
+      await page.locator(`input[name="p${i}_nom"]`).fill(last);
+    }
     await page.locator('input[name="cap_nom"]').fill(`Léa ${last}`);
     await page.locator('input[name="cap_tel"]').fill("06 12 34 56 78");
     await page.locator('input[name="reglement"]').check();
@@ -49,7 +54,9 @@ test.describe("catalog and registration", () => {
 
     // The public page finds the team (names shown as initials by default).
     await page.goto(`/c/${code}?equipe=${number}`);
-    await expect(page.locator("#team-title")).toContainText(`Équipe ${number} · L. E. / P. E.`);
+    await expect(page.locator("#team-title")).toContainText(
+      `Équipe ${number} · ${firstNames.slice(0, required).map((f) => `${f[0]}. E.`).join(" / ")}`,
+    );
   });
 
   test("the registration form works without JavaScript and reports errors", async ({ browser, request }) => {
