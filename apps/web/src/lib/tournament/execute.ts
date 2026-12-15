@@ -189,7 +189,13 @@ async function findAction(tournamentId: string, clientOpId: string) {
  * Undoes an action. Refused when a later action touched the same things:
  * those must be undone first (the answer lists them).
  */
-export async function undoAction(args: { code: string; actionId: number; clientOpId: string; actor: StaffActor }): Promise<ExecuteResult> {
+export async function undoAction(args: {
+  code: string;
+  actionId: number;
+  clientOpId: string;
+  actor: StaffActor | null;
+  source?: ActionSource;
+}): Promise<ExecuteResult> {
   const admin = createAdminClient();
   for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
     const loaded = await loadTournament(args.code, { secrets: true });
@@ -228,7 +234,7 @@ export async function undoAction(args: { code: string; actionId: number; clientO
       payload: { actionId: target.id, undoneType: target.type },
       client_op_id: args.clientOpId,
       undoes: target.id,
-      ...actorFields(args.actor, "table"),
+      ...actorFields(args.actor, args.source ?? "table"),
     }, new Date().toISOString());
     if (saved.ok) {
       if (!saved.duplicate) await broadcastUpdate(args.code, saved.version);

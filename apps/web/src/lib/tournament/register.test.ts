@@ -11,8 +11,11 @@ import { makeState } from "../../../../../packages/engine/src/test-helpers";
  */
 let current: EngineState;
 let version = 1;
-let actions: { tournament_id: string; client_op_id: string; changes: Change[]; undone_at: string | null }[] = [];
+type Action = { id: number; tournament_id: string; type: string; client_op_id: string; changes: Change[]; undone_at: string | null };
+let actions: Action[] = [];
 const privateCalls: { p_team: string; p: Record<string, unknown> }[] = [];
+/** Number of the next register_team_private calls that fail (audit, finding 36). */
+let privateFailures = 0;
 
 const meta = {
   id: "t1",
@@ -41,27 +44,36 @@ vi.mock("@/lib/supabase/admin", () => ({
     rpc: async (fn: string, args: Record<string, unknown>) => {
       await Promise.resolve();
       if (fn === "register_team_private") {
+        if (privateFailures > 0) {
+          privateFailures -= 1;
+          return { data: null, error: { message: "connection reset" } };
+        }
         privateCalls.push(args as (typeof privateCalls)[number]);
         return { data: null, error: null };
       }
-      const action = args.p_action as { client_op_id: string; changes: Change[] };
+      const action = args.p_action as { type: string; client_op_id: string; changes: Change[]; undoes?: number };
       const dup = actions.find((a) => a.client_op_id === action.client_op_id);
-      if (dup) return { data: { version, action_id: 1, duplicate: true }, error: null };
+      if (dup) return { data: { version, action_id: dup.id, duplicate: true }, error: null };
       if (args.p_expected_version !== version) return { data: null, error: { message: "version_conflict" } };
       current = applyChanges(current, action.changes);
       version += 1;
-      actions.push({ tournament_id: args.p_tournament as string, client_op_id: action.client_op_id, changes: action.changes, undone_at: null });
-      return { data: { version, action_id: actions.length, duplicate: false }, error: null };
+      if (action.undoes) actions.find((a) => a.id === action.undoes)!.undone_at = "now";
+      const id = actions.length + 1;
+      actions.push({ id, tournament_id: args.p_tournament as string, type: action.type, client_op_id: action.client_op_id, changes: action.changes, undone_at: null });
+      return { data: { version, action_id: id, duplicate: false }, error: null };
     },
     from: () => {
-      const filters: [string, unknown][] = [];
+      const filters: ((a: Action) => boolean)[] = [];
+      const rows = () => actions.filter((a) => filters.every((f) => f(a)));
       const q = {
         select: () => q,
-        eq: (k: string, v: unknown) => (filters.push([k, v]), q),
-        maybeSingle: async () => ({
-          data: actions.find((a) => filters.every(([k, v]) => (a as Record<string, unknown>)[k] === v)) ?? null,
-          error: null,
-        }),
+        eq: (k: keyof Action, v: unknown) => (filters.push((a) => a[k] === v), q),
+        neq: (k: keyof Action, v: unknown) => (filters.push((a) => a[k] !== v), q),
+        gt: (k: keyof Action, v: number) => (filters.push((a) => (a[k] as number) > v), q),
+        is: (k: keyof Action, v: null) => (filters.push((a) => a[k] === v), q),
+        order: () => q,
+        then: (ok: (r: { data: Action[]; error: null }) => unknown) => Promise.resolve({ data: rows(), error: null }).then(ok),
+        maybeSingle: async () => ({ data: rows()[0] ?? null, error: null }),
       };
       return q;
     },
@@ -86,6 +98,7 @@ describe("registration form token", () => {
     version = 1;
     actions = [];
     privateCalls.length = 0;
+    privateFailures = 0;
   });
 
   it("is random, and its operation id is a stable uuid tied to the tournament", () => {
@@ -146,5 +159,69 @@ describe("registration form token", () => {
     expect(teams()).toHaveLength(2);
     expect(privateCalls).toHaveLength(2);
     meta.max_teams = 1;
+  });
+});
+
+describe("private part not saved (audit, finding 36)", () => {
+  beforeEach(() => {
+    current = makeState({ teams: 0, status: "published" });
+    version = 1;
+    actions = [];
+    privateCalls.length = 0;
+    privateFailures = 0;
+    meta.max_teams = 1;
+  });
+  const quiet = () => vi.spyOn(console, "error").mockImplementation(() => {});
+
+  it("one failure: tried again, the team is registered with its contacts", async () => {
+    const log = quiet();
+    privateFailures = 1;
+    const res = await registerOnline("REG2", input(), { formToken: newFormToken() });
+    expect(res).toMatchObject({ ok: true, duplicate: false, number: 1 });
+    expect(teams()).toHaveLength(1);
+    expect(privateCalls).toHaveLength(1);
+    expect(privateCalls[0]!.p_team).toBe(teams()[0]!.id);
+    log.mockRestore();
+  });
+
+  it("two failures: no team stays, the place is free, the answer is busy; the same form sent again succeeds", async () => {
+    const log = quiet();
+    privateFailures = 2;
+    const formToken = newFormToken();
+    const failed = await registerOnline("REG2", input(), { formToken });
+    expect(failed).toEqual({ ok: false, error: "busy" });
+    expect(teams()).toHaveLength(0);
+    expect(Object.keys(current.players)).toHaveLength(0);
+    expect(Object.keys(current.registrations)).toHaveLength(0);
+    // The creation is undone in the history (by the online registration, not by a person).
+    expect(actions.map((a) => [a.type, !!a.undone_at])).toEqual([
+      ["team.create", true],
+      ["undo", false],
+    ]);
+    expect(privateCalls).toHaveLength(0);
+
+    // "Réessayez": the same form (same token) is a new try, not the cancelled one.
+    const again = await registerOnline("REG2", input(), { formToken });
+    expect(again).toMatchObject({ ok: true, duplicate: false });
+    expect(teams()).toHaveLength(1);
+    expect(privateCalls).toHaveLength(1);
+    // The tournament (1 place) is full: a double click of the new try is the same confirmation.
+    const twice = await registerOnline("REG2", input(), { formToken });
+    expect(twice).toMatchObject({ ok: true, duplicate: true, number: again.ok ? again.number : -1 });
+    expect(teams()).toHaveLength(1);
+    expect(privateCalls).toHaveLength(1);
+    log.mockRestore();
+  });
+
+  it("a cancelled try is not a confirmation for the page either", async () => {
+    const { findRegistration } = await import("./register");
+    const log = quiet();
+    privateFailures = 2;
+    const formToken = newFormToken();
+    await registerOnline("REG2", input(), { formToken });
+    expect(await findRegistration("t1", registrationOpId("t1", formToken))).toBeNull();
+    const again = await registerOnline("REG2", input(), { formToken });
+    expect(await findRegistration("t1", registrationOpId("t1", formToken))).toMatchObject({ number: again.ok ? again.number : -1 });
+    log.mockRestore();
   });
 });

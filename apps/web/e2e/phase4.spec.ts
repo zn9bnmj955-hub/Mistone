@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
 const SUPABASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321";
@@ -115,6 +116,55 @@ test.describe("catalog and registration", () => {
     const players = await request.get(`${SUPABASE}/rest/v1/players?last_name=eq.${last}&select=team_id`, { headers });
     const teamIds = new Set(((await players.json()) as { team_id: string }[]).map((p) => p.team_id));
     expect([...teamIds]).toEqual([rows[0]!.team_id]);
+  });
+
+  test("contacts not saved: no team stays, the player reads « réessayez », the same form sent again registers", async ({ request, baseURL }) => {
+    // Local database only (same access as `pnpm test:db`): a temporary trigger makes
+    // register_team_private fail for this test's captain alone (audit, finding 36).
+    const sql = (q: string) =>
+      execFileSync("psql", ["-h", "127.0.0.1", "-p", "54322", "-U", "postgres", "-d", "postgres", "-q", "-v", "ON_ERROR_STOP=1", "-c", q], {
+        env: { ...process.env, PGPASSWORD: "postgres" },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    const last = `Panne${Date.now().toString(36)}`;
+    // Two sends from 127.0.0.1: start from an empty per-device counter (10 sends / 10 min).
+    sql("delete from public.rate_limits where key like 'reg:ip:%'");
+    sql(`create or replace function public.e2e_fail_registration() returns trigger language plpgsql as $$
+      begin if new.captain_name like 'Léa Panne%' then raise exception 'e2e: base indisponible'; end if; return new; end $$;
+      drop trigger if exists e2e_fail_registration on public.registrations;
+      create trigger e2e_fail_registration before update on public.registrations for each row execute function public.e2e_fail_registration();`);
+    const cleanup = () =>
+      sql("drop trigger if exists e2e_fail_registration on public.registrations; drop function if exists public.e2e_fail_registration();");
+    try {
+      const code = await openTournament(request);
+      const html = await (await request.get(`/c/${code}/inscription`)).text();
+      const token = /name="jeton" value="([A-Za-z0-9_-]+)"/.exec(html)?.[1];
+      const required = (html.match(/name="p\d+_prenom"[^>]*required/g) ?? []).length;
+      const form: Record<string, string> = { cap_nom: `Léa ${last}`, cap_tel: "06 12 34 56 78", reglement: "on", coequipiers: "on", jeton: token! };
+      for (let i = 0; i < required; i++) Object.assign(form, { [`p${i}_prenom`]: "Léa", [`p${i}_nom`]: last });
+      const post = () =>
+        request.post(`/c/${code}/inscription`, { headers: { Origin: baseURL ?? "http://localhost:3000" }, form, maxRedirects: 0 });
+      const headers = { apikey: SECRET, authorization: `Bearer ${SECRET}` };
+      const teamsOf = async () =>
+        new Set(((await (await request.get(`${SUPABASE}/rest/v1/players?last_name=eq.${last}&select=team_id`, { headers })).json()) as { team_id: string }[]).map((p) => p.team_id));
+
+      const failed = await post();
+      expect(failed.status()).toBe(503);
+      expect(await failed.text()).toContain("réessayez");
+      expect((await teamsOf()).size).toBe(0);
+
+      cleanup();
+      const again = await post();
+      expect(again.status()).toBe(303);
+      expect(again.headers().location).toMatch(/\/inscription\/ok\?equipe=\d+$/);
+      const regs = await request.get(`${SUPABASE}/rest/v1/registrations?captain_name=eq.${encodeURIComponent(`Léa ${last}`)}&select=team_id,captain_phone`, { headers });
+      const rows = (await regs.json()) as { team_id: string; captain_phone: string }[];
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.captain_phone).toBe("06 12 34 56 78");
+      expect([...(await teamsOf())]).toEqual([rows[0]!.team_id]);
+    } finally {
+      cleanup();
+    }
   });
 
   test("catalog filters work from the URL", async ({ page }) => {
