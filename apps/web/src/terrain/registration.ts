@@ -32,6 +32,8 @@ export const FIELD = {
   me: "moi",
   honeypot: "site_web",
   turnstile: "cf-turnstile-response",
+  /** Hidden token of the form: a second send of the same form is recognized (audit, finding 35). */
+  token: "jeton",
 } as const;
 
 /** Form fields → registration input. Empty substitute blocks are dropped. */
@@ -151,6 +153,8 @@ type FormOpts = {
   signedIn: boolean;
   turnstileSiteKey: string | null;
   rulesPdfUrl: string | null;
+  /** Hidden form token, kept when the form is shown again after an error. */
+  formToken: string;
 };
 
 function field(opts: {
@@ -292,6 +296,7 @@ export function renderRegistrationPage(o: FormOpts): string {
       organizer: o.meta.club?.name ?? r.form.privacyOrganizer,
       names: o.meta.name_display === "full" ? r.form.namesFull : r.form.namesInitials,
     })} <a href="/legal/confidentialite">${r.form.privacyLink}</a></p>
+    <input type="hidden" name="${FIELD.token}" value="${o.formToken}">
     <div class="hp" aria-hidden="true"><label for="f_hp">${r.form.honeypot}</label><input id="f_hp" name="${FIELD.honeypot}" tabindex="-1" autocomplete="off"></div>
     ${turnstile}
     <p><button class="btn wide" type="submit">${o.shape.individual ? r.form.submitIndividual : r.form.submit}</button></p>

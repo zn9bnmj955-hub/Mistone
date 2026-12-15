@@ -73,6 +73,7 @@ describe("registration page", () => {
       notice: null,
       signedIn: false,
       turnstileSiteKey: null,
+      formToken: "tok_".repeat(8),
       rulesPdfUrl: null,
     });
     expect(page).toContain("Grand Prix &lt;test&gt;");
@@ -94,6 +95,7 @@ describe("registration page", () => {
       notice: null,
       signedIn: false,
       turnstileSiteKey: null,
+      formToken: "tok_".repeat(8),
       rulesPdfUrl: null,
     });
     expect(page).toContain("Les inscriptions en ligne sont closes.");
@@ -116,6 +118,7 @@ describe("registration page", () => {
       notice: null,
       signedIn: false,
       turnstileSiteKey: null,
+      formToken: "tok_".repeat(8),
       rulesPdfUrl: null,
     });
     expect(page).toContain(text);
@@ -132,6 +135,7 @@ describe("registration page", () => {
       notice: null,
       signedIn: false,
       turnstileSiteKey: null,
+      formToken: "tok_".repeat(8),
       rulesPdfUrl: null,
     };
     const page = renderRegistrationPage({ ...opts, meta: { ...meta, name_display: "full", club: { name: "Boule d'Or", slug: "bo" } }, shape });

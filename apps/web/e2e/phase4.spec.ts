@@ -1,5 +1,8 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
 
+const SUPABASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321";
+const SECRET = process.env.SUPABASE_SECRET_KEY ?? "";
+
 /** A tournament open to online registration (other test files may have started GP3M). */
 async function openTournament(request: APIRequestContext): Promise<string> {
   const html = await (await request.get("/concours?places=1")).text();
@@ -83,6 +86,35 @@ test.describe("catalog and registration", () => {
     });
     expect(res.status()).toBe(422);
     expect(await res.text()).toContain("Cochez la case pour confirmer que vos coéquipiers sont informés.");
+  });
+
+  test("the same form sent twice (double click) registers one team and gives the same confirmation", async ({ request, baseURL }) => {
+    const code = await openTournament(request);
+    const html = await (await request.get(`/c/${code}/inscription`)).text();
+    const token = /name="jeton" value="([A-Za-z0-9_-]+)"/.exec(html)?.[1];
+    expect(token, "hidden form token").toBeTruthy();
+    const required = (html.match(/name="p\d+_prenom"[^>]*required/g) ?? []).length;
+    const last = `Double${Date.now().toString(36)}`;
+    const form: Record<string, string> = { cap_nom: `Léa ${last}`, cap_tel: "06 12 34 56 78", reglement: "on", coequipiers: "on", jeton: token! };
+    for (let i = 0; i < required; i++) Object.assign(form, { [`p${i}_prenom`]: "Léa", [`p${i}_nom`]: last });
+    const post = () =>
+      request.post(`/c/${code}/inscription`, { headers: { Origin: baseURL ?? "http://localhost:3000" }, form, maxRedirects: 0 });
+    const [one, two] = await Promise.all([post(), post()]);
+    const three = await post();
+    for (const res of [one, two, three]) expect(res.status()).toBe(303);
+    const location = one.headers().location;
+    expect(location).toMatch(/\/inscription\/ok\?equipe=\d+$/);
+    expect(two.headers().location).toBe(location);
+    expect(three.headers().location).toBe(location);
+    // One team, one contact row (read with the service key from apps/web/.env.local).
+    const headers = { apikey: SECRET, authorization: `Bearer ${SECRET}` };
+    const regs = await request.get(`${SUPABASE}/rest/v1/registrations?captain_name=eq.${encodeURIComponent(`Léa ${last}`)}&select=team_id`, { headers });
+    expect(regs.ok()).toBe(true);
+    const rows = (await regs.json()) as { team_id: string }[];
+    expect(rows).toHaveLength(1);
+    const players = await request.get(`${SUPABASE}/rest/v1/players?last_name=eq.${last}&select=team_id`, { headers });
+    const teamIds = new Set(((await players.json()) as { team_id: string }[]).map((p) => p.team_id));
+    expect([...teamIds]).toEqual([rows[0]!.team_id]);
   });
 
   test("catalog filters work from the URL", async ({ page }) => {

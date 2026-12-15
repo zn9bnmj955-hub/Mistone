@@ -1,4 +1,3 @@
-import { randomBytes } from "node:crypto";
 import { revalidateTag } from "next/cache";
 import { after, NextResponse, type NextRequest } from "next/server";
 import { isShortCode, normalizeShortCode } from "@orgasport/engine";
@@ -9,7 +8,18 @@ import { createPublicClient } from "@/lib/supabase/public";
 import { createClient } from "@/lib/supabase/server";
 import { clientAddress, clientIp, rateLimit } from "@/lib/tournament/http";
 import { loadTournament, type LoadedTournament } from "@/lib/tournament/load";
-import { registerOnline, registrationWindow, teamShape, validateRegistration, type RegistrationIssue } from "@/lib/tournament/register";
+import {
+  deviceTokenFromForm,
+  findRegistration,
+  isFormToken,
+  newFormToken,
+  registerOnline,
+  registrationOpId,
+  registrationWindow,
+  teamShape,
+  validateRegistration,
+  type RegistrationIssue,
+} from "@/lib/tournament/register";
 import { turnstileSiteKey, verifyTurnstile } from "@/lib/turnstile";
 import { myTeamCookie, registrationCookie as regCookie } from "@/terrain/cookies";
 import { escapeHtml } from "@/terrain/html";
@@ -97,6 +107,8 @@ function page(
     signedIn: opts.signedIn,
     turnstileSiteKey: turnstileSiteKey(),
     rulesPdfUrl: rulesPdfUrl(loaded),
+    // Same token when the form is shown again (error, busy): resending it stays the same registration.
+    formToken: isFormToken(opts.values[FIELD.token]) ? opts.values[FIELD.token] : newFormToken(),
   });
   return new Response(body, { status, headers: HTML_HEADERS });
 }
@@ -107,7 +119,7 @@ export async function GET(_request: NextRequest, { params }: Ctx) {
   if (r instanceof Response) return r;
   const prefill = await viewerPrefill();
   const shape = teamShape(r.loaded.meta, r.loaded.sport);
-  const values = { ...prefill.values };
+  const values: FormValues = { ...prefill.values, [FIELD.token]: newFormToken() };
   if (prefill.license && shape.license !== "hidden") values[FIELD.license(0)] = prefill.license;
   return page(r.loaded, { values, signedIn: Boolean(prefill.userId) });
 }
@@ -131,6 +143,10 @@ export async function POST(request: NextRequest, { params }: Ctx) {
 
   const form = new URLSearchParams(await request.text());
   const parsed = parseRegistrationForm(form, shape);
+  // A form shown before this token existed (or a forged one) gets a new token: it behaves as before.
+  const sentToken = isFormToken(parsed.values[FIELD.token]);
+  if (!sentToken) parsed.values[FIELD.token] = newFormToken();
+  const formToken = parsed.values[FIELD.token];
   const prefill = await viewerPrefill();
   const signedIn = Boolean(prefill.userId);
   // Finished or closed: refused at once, with the clear message of the page (window "closed").
@@ -155,15 +171,24 @@ export async function POST(request: NextRequest, { params }: Ctx) {
   if (!(await rateLimit(`reg:ip:${clientIp(request)}`, 10, 600))) {
     return page(loaded, { values: parsed.values, notice: m.window.limited, signedIn }, 429);
   }
+  // Derived from the form token without a device cookie yet: both sends of a double click agree.
+  const deviceToken = request.cookies.get(regCookie(code))?.value || deviceTokenFromForm(formToken);
+  // Double click (audit, finding 35): the second send of a form already registered gets the same
+  // confirmation. Checked before Turnstile, which refuses a token used twice.
+  const opId = registrationOpId(loaded.meta.id, formToken);
+  const prior = sentToken ? await findRegistration(loaded.meta.id, opId) : null;
+  if (prior) return confirmation(request, code, prior.number, deviceToken);
   if (!(await verifyTurnstile(parsed.turnstileToken, clientAddress(request)))) {
+    // Both sends checked at the same time: the other one may be registering the team right now.
+    const late = sentToken ? await waitForRegistration(loaded.meta.id, opId) : null;
+    if (late) return confirmation(request, code, late.number, deviceToken);
     return page(loaded, { values: parsed.values, notice: m.window.robot, signedIn }, 400);
   }
   if (!(await rateLimit(`reg:t:${code}`, 300, 3600))) {
     return page(loaded, { values: parsed.values, notice: m.window.limited, signedIn }, 429);
   }
 
-  const deviceToken = request.cookies.get(regCookie(code))?.value || randomBytes(32).toString("base64url");
-  const result = await registerOnline(code, input, { userId: prefill.userId, deviceToken });
+  const result = await registerOnline(code, input, { userId: prefill.userId, deviceToken, formToken });
   if (!result.ok) {
     if (result.error === "invalid") return page(loaded, { values: parsed.values, issues: result.issues, signedIn }, 422);
     if (result.error === "busy") return page(loaded, { values: parsed.values, notice: m.window.busy, signedIn }, 503);
@@ -175,7 +200,7 @@ export async function POST(request: NextRequest, { params }: Ctx) {
   revalidateTag("tournaments", "max");
   const site = process.env.NEXT_PUBLIC_SITE_URL ?? request.nextUrl.origin;
   const email = input.captain.email;
-  if (email) {
+  if (email && !result.duplicate) {
     const meta = loaded.meta;
     after(async () => {
       const e = m.email;
@@ -204,9 +229,24 @@ export async function POST(request: NextRequest, { params }: Ctx) {
     });
   }
 
-  const res = NextResponse.redirect(new URL(`/c/${code}/inscription/ok?equipe=${result.number}`, request.nextUrl.origin), 303);
+  return confirmation(request, code, result.number, deviceToken);
+}
+
+/** Redirect to the confirmation, remembering the team on this device. */
+function confirmation(request: NextRequest, code: string, number: number, deviceToken: string): Response {
+  const res = NextResponse.redirect(new URL(`/c/${code}/inscription/ok?equipe=${number}`, request.nextUrl.origin), 303);
   // Path "/" so the tournament details page (/concours/CODE) also knows the team.
-  res.cookies.set(myTeamCookie(code), String(result.number), { path: "/", maxAge: 60 * 60 * 24 * 30, sameSite: "lax" });
+  res.cookies.set(myTeamCookie(code), String(number), { path: "/", maxAge: 60 * 60 * 24 * 30, sameSite: "lax" });
   res.cookies.set(regCookie(code), deviceToken, { path: `/c/${code}`, maxAge: 60 * 60 * 24 * 365, sameSite: "lax", httpOnly: true });
   return res;
+}
+
+/** A few seconds for the other send of the same form to finish (Turnstile accepts a token once). */
+async function waitForRegistration(tournamentId: string, opId: string) {
+  for (let i = 0; i < 6; i++) {
+    await new Promise((r) => setTimeout(r, 500));
+    const found = await findRegistration(tournamentId, opId);
+    if (found) return found;
+  }
+  return null;
 }

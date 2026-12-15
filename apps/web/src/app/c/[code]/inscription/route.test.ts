@@ -9,6 +9,7 @@ vi.mock("next/cache", () => ({ revalidateTag: vi.fn() }));
 let status = "finished";
 let purgedAt: string | null = null;
 const registerOnline = vi.fn();
+const findRegistration = vi.fn<(tournamentId: string, opId: string) => Promise<{ teamId: string; number: number; status: string } | null>>(async () => null);
 const rateLimit = vi.fn<(key: string, max: number, windowSeconds: number) => Promise<boolean>>(async () => true);
 const verifyTurnstile = vi.fn<(token: string | null, ip?: string | null) => Promise<boolean>>(async () => true);
 let ip = "1.2.3.4";
@@ -23,14 +24,18 @@ vi.mock("@/lib/tournament/load", () => ({
     state: { teams: {} },
   }),
 }));
-vi.mock("@/lib/tournament/register", async (orig) => ({ ...(await orig<typeof import("@/lib/tournament/register")>()), registerOnline }));
+vi.mock("@/lib/tournament/register", async (orig) => ({
+  ...(await orig<typeof import("@/lib/tournament/register")>()),
+  registerOnline,
+  findRegistration,
+}));
 vi.mock("@/lib/tournament/http", () => ({ clientAddress: () => ip, clientIp: () => ip, rateLimit }));
 vi.mock("@/lib/supabase/server", () => ({ createClient: async () => ({ auth: { getClaims: async () => ({ data: null }) } }) }));
 vi.mock("@/lib/supabase/public", () => ({ createPublicClient: () => ({}) }));
 vi.mock("@/lib/turnstile", () => ({ turnstileSiteKey: () => null, verifyTurnstile }));
 vi.mock("@/lib/email", () => ({ sendEmail: vi.fn() }));
 
-const { POST } = await import("./route");
+const { GET, POST } = await import("./route");
 
 const send = (body = "f_cap=L%C3%A9a&f_rules=on") =>
   POST(
@@ -121,5 +126,66 @@ describe("POST /c/CODE/inscription: Turnstile before the tournament limit", () =
     const res = await send(`${form}good`);
     expect(res.status).toBe(429);
     expect(registerOnline).not.toHaveBeenCalled();
+  });
+});
+
+/** Audit, finding 35: a double click on « S'inscrire » sends the same form twice. */
+describe("POST /c/CODE/inscription: the same form sent twice", () => {
+  const TOKEN = "AbCdEfGhIjKlMnOpQrStUvWx12";
+  const form = `p0_prenom=L%C3%A9a&p0_nom=Martin&p1_prenom=Paul&p1_nom=Martin&cap_nom=L%C3%A9a&cap_tel=0612345678&reglement=on&coequipiers=on&jeton=${TOKEN}`;
+  const registered = new Map<string, { teamId: string; number: number; status: string }>();
+
+  beforeEach(() => {
+    status = "published";
+    purgedAt = null;
+    ip = "7.7.7.7";
+    registered.clear();
+    rateLimit.mockReset().mockResolvedValue(true);
+    // Turnstile accepts a token only once, like the real service.
+    const used = new Set<string | null>();
+    verifyTurnstile.mockReset().mockImplementation(async (token) => !used.has(token) && (used.add(token), true));
+    findRegistration.mockReset().mockImplementation(async (_t, op) => registered.get(op) ?? null);
+    registerOnline.mockReset().mockImplementation(async (_code, _input, opts: { formToken: string }) => {
+      const { registrationOpId } = await import("@/lib/tournament/register");
+      registered.set(registrationOpId("t1", opts.formToken), { teamId: "x", number: 12, status: "registered" });
+      return { ok: true, number: 12, status: "registered", duplicate: false };
+    });
+  });
+
+  it("the form carries a hidden random token", async () => {
+    const html = await (await GET(new NextRequest("http://localhost/c/FAN2/inscription"), { params: Promise.resolve({ code: "FAN2" }) })).text();
+    const token = /name="jeton" value="([A-Za-z0-9_-]+)"/.exec(html)?.[1];
+    expect(token).toMatch(/^[A-Za-z0-9_-]{32}$/);
+    const again = await (await GET(new NextRequest("http://localhost/c/FAN2/inscription"), { params: Promise.resolve({ code: "FAN2" }) })).text();
+    expect(again).not.toContain(token);
+  });
+
+  it("two identical sends give one registration and the same confirmation, without Turnstile refusing the second", async () => {
+    const one = await send(`${form}&cf-turnstile-response=t1`);
+    const two = await send(`${form}&cf-turnstile-response=t1`);
+    expect(one.status).toBe(303);
+    expect(two.status).toBe(303);
+    expect(two.headers.get("location")).toBe(one.headers.get("location"));
+    expect(one.headers.get("location")).toContain("/c/FAN2/inscription/ok?equipe=12");
+    expect(registerOnline).toHaveBeenCalledTimes(1);
+    expect(registerOnline.mock.calls[0]![2]).toMatchObject({ formToken: TOKEN });
+    // Same device cookie on both answers: the device keeps the right to manage its registration.
+    const cookie = (r: Response) => r.headers.getSetCookie().find((c) => c.startsWith("os_reg_FAN2="));
+    expect(cookie(one)).toBeTruthy();
+    expect(cookie(two)).toBe(cookie(one));
+  });
+
+  it("the form shown again after a validation error keeps the same token", async () => {
+    const res = await send(`p0_prenom=Z&reglement=on&jeton=${TOKEN}`);
+    expect(res.status).toBe(422);
+    expect(await res.text()).toContain(`name="jeton" value="${TOKEN}"`);
+    expect(registerOnline).not.toHaveBeenCalled();
+  });
+
+  it("a send without a token (old form) still registers, with a new token", async () => {
+    const res = await send(form.replace(`&jeton=${TOKEN}`, "") + "&cf-turnstile-response=t2");
+    expect(res.status).toBe(303);
+    expect(findRegistration).not.toHaveBeenCalled();
+    expect((registerOnline.mock.calls[0]![2] as { formToken: string }).formToken).toMatch(/^[A-Za-z0-9_-]{32}$/);
   });
 });
