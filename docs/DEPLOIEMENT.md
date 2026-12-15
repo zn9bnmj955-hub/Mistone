@@ -97,6 +97,14 @@ Gandi…) : les emails ne peuvent pas partir d'une adresse que vous ne possédez
 5. **Deploys > Trigger deploy**. Après chaque ajout ou modification de variable,
    redéployez pour qu'elle soit prise en compte.
 
+> **Variable oubliée ?** Le site refuse de démarrer (page d'erreur sur toutes les adresses)
+> si l'une de ces variables manque : `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_SUPABASE_URL`,
+> `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `STAFF_SESSION_SECRET`,
+> `CRON_SECRET`, `STRIPE_WEBHOOK_SECRET`, `TURNSTILE_SECRET_KEY`, `NEXT_PUBLIC_TURNSTILE_SITE_KEY`.
+> C'est voulu : mieux vaut le voir tout de suite que le jour d'un concours. Dans Netlify,
+> **Logs > Functions** affiche « OrgaSport ne démarre pas » suivi des noms manquants :
+> ajoutez-les puis redéployez. N'ajoutez jamais `ENV_CHECK` chez Netlify.
+
 > Si le site se construit mais affiche une erreur « Cannot find module 'next/…' » :
 > ajoutez la variable `PNPM_FLAGS` = `--shamefully-hoist` et redéployez.
 
