@@ -259,18 +259,22 @@ export async function queueScheduledNotifications(nowMs = Date.now()): Promise<n
   return queued;
 }
 
-/** Sends what is due. Expired push subscriptions are removed. */
+/**
+ * Sends what is due. Rows are reserved first by `claim_notifications` (SQL, "for update skip
+ * locked"): the dispatch run after an action and the one of the cron never send the same row
+ * twice. A row reserved by a sender that died goes back in the queue after 5 minutes.
+ * Expired push subscriptions are removed.
+ */
 export async function dispatchQueued(opts: { tournamentId?: string; limit?: number } = {}): Promise<{ sent: number; failed: number }> {
   const admin = createAdminClient();
-  let query = admin
-    .from("notifications")
-    .select("id, channel, title, body, url, template, email, attempts, push_subscription_id, push_subscriptions (id, endpoint, p256dh, auth)")
-    .eq("status", "queued")
-    .lte("scheduled_for", new Date().toISOString())
-    .order("created_at")
-    .limit(opts.limit ?? 200);
-  if (opts.tournamentId) query = query.eq("tournament_id", opts.tournamentId);
-  const { data } = await query;
+  const { data, error: claimError } = await admin.rpc("claim_notifications", {
+    ...(opts.tournamentId ? { p_tournament: opts.tournamentId } : {}),
+    p_limit: opts.limit ?? 200,
+  });
+  if (claimError) {
+    console.error("notifications claim failed", claimError.message);
+    return { sent: 0, failed: 0 };
+  }
   let sent = 0;
   let failed = 0;
   const pushReady = setupVapid();
@@ -282,7 +286,7 @@ export async function dispatchQueued(opts: { tournamentId?: string; limit?: numb
       let gone = false;
       try {
         if (n.channel === "push") {
-          const s = n.push_subscriptions as unknown as Sub | null;
+          const s = n.push_subscription_id && n.endpoint ? { endpoint: n.endpoint, p256dh: n.p256dh, auth: n.auth } : null;
           if (!s || !pushReady) {
             error = s ? "push not configured" : "subscription removed";
           } else {
@@ -311,14 +315,14 @@ export async function dispatchQueued(opts: { tournamentId?: string; limit?: numb
       }
       if (ok) {
         sent++;
-        await admin.from("notifications").update({ status: "sent", sent_at: new Date().toISOString(), attempts: n.attempts + 1, error: null }).eq("id", n.id);
+        await admin.from("notifications").update({ status: "sent", sent_at: new Date().toISOString(), attempts: n.attempts + 1, error: null, claimed_at: null }).eq("id", n.id);
         if (n.push_subscription_id) await admin.from("push_subscriptions").update({ failed_count: 0, last_success_at: new Date().toISOString() }).eq("id", n.push_subscription_id);
       } else {
         failed++;
         const final = gone || n.attempts + 1 >= MAX_ATTEMPTS || error === "channel disabled" || error === "subscription removed";
         await admin
           .from("notifications")
-          .update({ status: final ? "failed" : "queued", attempts: n.attempts + 1, error, scheduled_for: new Date(Date.now() + 60_000 * (n.attempts + 1)).toISOString() })
+          .update({ status: final ? "failed" : "queued", attempts: n.attempts + 1, error, claimed_at: null, scheduled_for: new Date(Date.now() + 60_000 * (n.attempts + 1)).toISOString() })
           .eq("id", n.id);
         if (gone && n.push_subscription_id) await admin.from("push_subscriptions").delete().eq("id", n.push_subscription_id);
       }

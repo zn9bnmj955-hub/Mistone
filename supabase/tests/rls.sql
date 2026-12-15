@@ -902,5 +902,57 @@ exception when insufficient_privilege then null;
 end $$;
 select pg_temp.reset();
 
+-- Notifications reserved before sending (constat 41): a row is claimed once,
+-- a row left "sending" by a dead sender comes back after 5 minutes, and is
+-- given up after 5 attempts. Service role only.
+do $$
+declare
+  t uuid := (select id from public.tournaments where short_code = 'TR8E');
+  a uuid; b uuid; c uuid; d uuid; e uuid;
+  got uuid[];
+begin
+  insert into public.notifications (channel, template, tournament_id, email) values ('email', 'your_turn', t, 'a@example.org') returning id into a;
+  insert into public.notifications (channel, template, tournament_id, email) values ('email', 'your_turn', t, 'b@example.org') returning id into b;
+  insert into public.notifications (channel, template, tournament_id, email, scheduled_for) values ('email', 'your_turn', t, 'c@example.org', now() + interval '1 hour') returning id into c;
+  insert into public.notifications (channel, template, tournament_id, email, status, claimed_at, attempts) values ('email', 'your_turn', t, 'd@example.org', 'sending', now() - interval '6 minutes', 1) returning id into d;
+  insert into public.notifications (channel, template, tournament_id, email, status, claimed_at, attempts) values ('email', 'your_turn', t, 'e@example.org', 'sending', now() - interval '6 minutes', 4) returning id into e;
+  -- Fresh "sending" rows belong to a sender still at work.
+  update public.notifications set status = 'sending', claimed_at = now() - interval '1 minute' where id = c;
+  select array_agg(id) into got from public.claim_notifications(t, 50);
+  if got is null or not (got @> array[a, b, d]) or cardinality(got) <> 3 then
+    raise exception 'claim_notifications: wrong rows claimed %', got;
+  end if;
+  if exists (select 1 from public.notifications where id in (a, b, d) and (status <> 'sending' or claimed_at is null)) then
+    raise exception 'claim_notifications: claimed rows not marked sending';
+  end if;
+  if (select attempts from public.notifications where id = d) <> 2 then raise exception 'claim_notifications: a lost try is not counted'; end if;
+  if (select attempts from public.notifications where id = a) <> 0 then raise exception 'claim_notifications: a first claim counts an attempt'; end if;
+  if (select status::text || ':' || error from public.notifications where id = e) <> 'failed:stalled' then
+    raise exception 'claim_notifications: a row stalled 5 times is not given up';
+  end if;
+  -- A second sender gets nothing: every due row is already reserved.
+  if exists (select 1 from public.claim_notifications(t, 50)) then raise exception 'claim_notifications: a row was claimed twice'; end if;
+  -- The batch size is honoured; the reservation expires after 5 minutes.
+  update public.notifications set claimed_at = now() - interval '6 minutes' where id in (a, b);
+  if (select count(*) from public.claim_notifications(t, 1)) <> 1 then raise exception 'claim_notifications: limit ignored'; end if;
+  if (select count(*) from public.notifications where id in (a, b) and claimed_at > now() - interval '1 minute') <> 1 then
+    raise exception 'claim_notifications: stale row not taken back';
+  end if;
+end $$;
+select pg_temp.as_anon();
+do $$ begin
+  perform public.claim_notifications(null, 10);
+  raise exception 'anon claimed notifications';
+exception when insufficient_privilege then null;
+end $$;
+select pg_temp.reset();
+select pg_temp.as_user('club@demo.orgasport.fr');
+do $$ begin
+  perform public.claim_notifications(null, 10);
+  raise exception 'a signed-in user claimed notifications';
+exception when insufficient_privilege then null;
+end $$;
+select pg_temp.reset();
+
 \echo 'RLS checks passed'
 rollback;
