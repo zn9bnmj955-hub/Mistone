@@ -1,7 +1,10 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { applyChanges, applyCommand, createIdGenerator, EngineError, type Change, type Command, type EngineState } from "@orgasport/engine";
+import { applyCommand, createIdGenerator, EngineError, type Command, type EngineState } from "@orgasport/engine";
 import { getBrowserClient } from "@/lib/supabase/client";
+import { flushOutbox, type CommandResponseBody, type FailedOp, type QueuedOp } from "./outbox";
+
+export type { FailedOp, QueuedOp } from "./outbox";
 
 /**
  * Scoring table state, offline first:
@@ -31,18 +34,6 @@ export interface Snapshot {
   actor: { kind: "account" | "pin"; label: string; canManageAccess?: boolean };
   tournament: TableTournament;
   state: EngineState;
-}
-
-export interface QueuedOp {
-  clientOpId: string;
-  at: string;
-  command: Command;
-}
-
-export interface FailedOp {
-  op: QueuedOp;
-  code: string;
-  details?: Record<string, string | number>;
 }
 
 const snapKey = (code: string) => `os_table_${code}`;
@@ -168,44 +159,32 @@ export function useScoringTable(code: string) {
     sendingRef.current = true;
     setSyncing(true);
     try {
-      while (outboxRef.current.length > 0) {
-        const op = outboxRef.current[0]!;
-        let res: Response;
-        try {
-          res = await fetch(`/api/t/${code}/commands`, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify(op),
-          });
-        } catch {
-          setOnline(false);
-          break;
-        }
-        setOnline(true);
-        if (res.status === 401) {
-          setUnauthorized(true);
-          break;
-        }
-        if (res.status === 409 || res.status === 429 || res.status >= 500) break; // retry later
-        const body = (await res.json().catch(() => ({}))) as {
-          ok?: boolean;
-          version?: number;
-          changes?: Change[];
-          error?: { code: string; details?: Record<string, string | number> };
-        };
-        setQueue(outboxRef.current.slice(1));
-        if (!res.ok || !body.ok) {
-          setFailed((f) => [...f, { op, code: body.error?.code ?? "BAD_REQUEST", details: body.error?.details }]);
-          await fetchState();
-          continue;
-        }
-        const current = snapRef.current;
-        if (current && body.version === current.version + 1 && body.changes) {
-          setSnapshot({ ...current, version: body.version, state: applyChanges(current.state, body.changes) });
-        } else if (current && body.version !== current.version) {
-          await fetchState();
-        }
-      }
+      await flushOutbox({
+        getQueue: () => outboxRef.current,
+        setQueue,
+        getLocal: () => snapRef.current,
+        setLocal: (next) => {
+          const current = snapRef.current;
+          if (current) setSnapshot({ ...current, version: next.version, state: next.state });
+        },
+        send: async (op) => {
+          try {
+            const res = await fetch(`/api/t/${code}/commands`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify(op),
+            });
+            const body = (await res.json().catch(() => ({}))) as CommandResponseBody;
+            return { status: res.status, body };
+          } catch {
+            return null;
+          }
+        },
+        reload: fetchState,
+        setOnline,
+        onUnauthorized: () => setUnauthorized(true),
+        onFailed: (f) => setFailed((list) => [...list, f]),
+      });
       backoffRef.current = 2000;
     } finally {
       sendingRef.current = false;
