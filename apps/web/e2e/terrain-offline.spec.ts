@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type APIRequestContext, type BrowserContext, type Page } from "@playwright/test";
 import { pathToFileURL } from "node:url";
 
 /**
@@ -36,6 +36,23 @@ async function goOnline(context: BrowserContext) {
   await context.setOffline(false);
 }
 
+// Read from apps/web/.env.local (loaded by playwright.config.ts): no key in the code.
+const SUPABASE = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "http://127.0.0.1:54321";
+const SECRET = process.env.SUPABASE_SECRET_KEY ?? "";
+
+/**
+ * The seed leaves 7KQ2 at state_version 0, where no fragment can be "older".
+ * Bump the version (as a real command does; the public page caches the state
+ * per version) so the test does not depend on other suites having played first.
+ */
+async function bumpVersion(request: APIRequestContext) {
+  const headers = { apikey: SECRET, authorization: `Bearer ${SECRET}`, "content-type": "application/json" };
+  const url = `${SUPABASE}/rest/v1/tournaments?short_code=eq.7KQ2`;
+  const [{ state_version }] = (await (await request.get(`${url}&select=state_version`, { headers })).json()) as { state_version: number }[];
+  const res = await request.patch(url, { headers: { ...headers, prefer: "return=minimal" }, data: { state_version: state_version + 1 } });
+  expect(res.ok(), await res.text()).toBe(true);
+}
+
 test.describe("terrain pages offline", () => {
   test("an offline reload of /c/7KQ2 shows the last draw, and the teams page stays readable", async ({ page, context }) => {
     await openOnceOnline(page);
@@ -53,7 +70,7 @@ test.describe("terrain pages offline", () => {
     await expect(page.locator("table").first()).toBeVisible();
   });
 
-  test("the newest live refresh replaces the draw of the cached page when reloading offline", async ({ page, context }) => {
+  test("the newest live refresh replaces the draw of the cached page when reloading offline", async ({ page, context, request }) => {
     await openOnceOnline(page);
     await expect.poll(() => page.evaluate(() => Boolean(navigator.serviceWorker.controller))).toBe(true);
     // A live refresh received later (newer version) is kept by the worker.
@@ -68,11 +85,15 @@ test.describe("terrain pages offline", () => {
     await expect(page.locator("h1")).toBeVisible(); // header of the cached page kept
     // An older fragment never replaces a newer page.
     await goOnline(context);
-    await page.reload(); // online: the fresh page is cached again
-    await page.evaluate(async () => {
+    await bumpVersion(request);
+    await page.reload(); // online: the fresh page (version >= 1) is cached again
+    const current = Number(await page.locator("#live").getAttribute("data-version"));
+    expect(current).toBeGreaterThan(0);
+    // One version below the page's own, whatever the suites played before.
+    await page.evaluate(async (older) => {
       const cache = await caches.open("terrain-v1");
-      await cache.put("/c/7KQ2?fragment=1", new Response('<div id="live" data-version="1"><p id="older">vieux</p></div>'));
-    });
+      await cache.put("/c/7KQ2?fragment=1", new Response(`<div id="live" data-version="${older}"><p id="older">vieux</p></div>`));
+    }, current - 1);
     await goOffline(context);
     await page.reload();
     await expect(page.locator("table.sheet").first()).toBeVisible();
